@@ -1,0 +1,217 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ChordSheet — Lyrics &amp; Chord Studio</title>
+  <meta name="description" content="Store song lyrics with inline chords, transpose keys effortlessly, simplify complex chords, and perform with smooth autoscroll.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'songs/styles.css' %}">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Mobile backdrop for sidebar drawer -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Left Songbook Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Saved Songs">
+      <div class="sidebar-header">
+        <a href="/" class="brand-wordmark">ChordSheet</a>
+        <button id="btn-add-song" type="button" class="btn btn-primary btn-sm">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+          <span>Add Song</span>
+        </button>
+      </div>
+
+      <div class="sidebar-search">
+        <label for="song-search" class="sr-only">Search songs</label>
+        <div class="search-field">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <input id="song-search" type="search" placeholder="Filter songs or artists..." autocomplete="off">
+        </div>
+      </div>
+
+      <div class="sidebar-meta">
+        <span id="song-count-label">0 songs</span>
+      </div>
+
+      <nav id="song-list" class="song-list" aria-label="Song list"></nav>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <!-- Top Header -->
+      <header class="workspace-header">
+        <div class="header-left">
+          <button id="btn-mobile-menu" type="button" class="btn btn-ghost btn-icon mobile-only" aria-label="Open song list">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+          </button>
+          <div class="song-heading">
+            <h1 id="active-song-title" class="song-title">Select or add a song</h1>
+            <p id="active-song-artist" class="song-artist"></p>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button id="btn-edit-song" type="button" class="btn btn-secondary btn-sm" hidden>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+            <span>Edit</span>
+          </button>
+          <button id="btn-delete-song" type="button" class="btn btn-ghost-danger btn-sm" hidden>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>
+            <span>Delete</span>
+          </button>
+          <button id="btn-theme-toggle" type="button" class="btn btn-ghost btn-icon" aria-label="Toggle dark mode" title="Toggle paper / stage mode">
+            <svg id="icon-moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+            <svg id="icon-sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Sticky Performance Control Toolbar -->
+      <div id="performance-toolbar" class="performance-toolbar" hidden>
+        <div class="toolbar-inner">
+          <!-- Transpose Controls -->
+          <div class="control-group" role="group" aria-label="Transpose chords">
+            <span class="control-label">Transpose</span>
+            <div class="stepper">
+              <button id="btn-transpose-down" type="button" class="stepper-btn" aria-label="Transpose down 1 semitone" title="Transpose down (-1)">−</button>
+              <span id="transpose-value" class="stepper-value" aria-live="polite">0</span>
+              <button id="btn-transpose-up" type="button" class="stepper-btn" aria-label="Transpose up 1 semitone" title="Transpose up (+1)">+</button>
+            </div>
+            <button id="btn-transpose-reset" type="button" class="btn btn-text btn-xs" hidden>Reset</button>
+            <div class="segmented" role="group" aria-label="Accidental spelling">
+              <button type="button" class="seg-btn active" data-accidental="auto" title="Automatic spelling">Auto</button>
+              <button type="button" class="seg-btn" data-accidental="sharp" title="Prefer sharps">♯</button>
+              <button type="button" class="seg-btn" data-accidental="flat" title="Prefer flats">♭</button>
+            </div>
+          </div>
+
+          <div class="toolbar-divider" aria-hidden="true"></div>
+
+          <!-- Simplify Control -->
+          <div class="control-group" role="group" aria-label="Simplify chords">
+            <button id="btn-simplify" type="button" class="btn btn-toggle" aria-pressed="false" title="Convert complex and slash chords to basic major or minor">
+              <span class="toggle-indicator" aria-hidden="true"></span>
+              <span>Simplify Chords</span>
+            </button>
+          </div>
+
+          <div class="toolbar-divider" aria-hidden="true"></div>
+
+          <!-- Autoscroll Controls -->
+          <div class="control-group" role="group" aria-label="Autoscroll controls">
+            <button id="btn-autoscroll-toggle" type="button" class="btn btn-secondary btn-sm" aria-pressed="false" title="Start or pause autoscroll (Space)">
+              <svg id="icon-play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+              <svg id="icon-pause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+              <span id="autoscroll-label">Autoscroll</span>
+            </button>
+            <div class="stepper">
+              <button id="btn-speed-down" type="button" class="stepper-btn" aria-label="Decrease autoscroll speed" title="Slower">−</button>
+              <span id="speed-value" class="stepper-value speed-readout" aria-live="polite">4</span>
+              <button id="btn-speed-up" type="button" class="stepper-btn" aria-label="Increase autoscroll speed" title="Faster">+</button>
+            </div>
+            <button id="btn-scroll-top" type="button" class="btn btn-text btn-xs" title="Scroll back to top">Top</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scrollable Sheet Viewport -->
+      <main id="sheet-viewport" class="sheet-viewport">
+        <!-- Empty State -->
+        <section id="empty-state" class="empty-state" hidden>
+          <div class="empty-card">
+            <h2>Your songbook is empty</h2>
+            <p>Paste lyrics with chords placed above the words, and ChordSheet will save them for transposing, simplifying, and hands-free autoscroll.</p>
+            <button id="btn-empty-add" type="button" class="btn btn-primary">Add Your First Song</button>
+          </div>
+        </section>
+
+        <!-- Active Song Sheet -->
+        <article id="song-sheet" class="song-sheet" hidden>
+          <div id="chord-summary" class="chord-summary" aria-label="Chords used in this arrangement"></div>
+          <div id="sheet-body" class="sheet-body"></div>
+        </article>
+      </main>
+    </div>
+  </div>
+
+  <!-- Add / Edit Song Modal -->
+  <div id="song-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-heading" hidden>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h2 id="modal-heading" class="modal-title">Add Song</h2>
+        <button id="btn-modal-close" type="button" class="btn btn-ghost btn-icon" aria-label="Close dialog">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+
+      <form id="song-form" class="modal-body" novalidate>
+        <div id="form-error" class="form-error" role="alert" hidden></div>
+
+        <div class="form-row">
+          <div class="form-field">
+            <label for="input-title">Song Title <span class="required-mark">*</span></label>
+            <input id="input-title" name="title" type="text" required maxlength="200" placeholder="e.g. Can't Help Falling in Love">
+          </div>
+          <div class="form-field">
+            <label for="input-artist">Artist</label>
+            <input id="input-artist" name="artist" type="text" maxlength="200" placeholder="e.g. Elvis Presley">
+          </div>
+        </div>
+
+        <div class="form-field">
+          <div class="label-row">
+            <label for="input-content">Lyrics &amp; Chords <span class="required-mark">*</span></label>
+            <span class="field-hint">Place chords on the line directly above lyrics</span>
+          </div>
+          <textarea id="input-content" name="content" rows="15" required spellcheck="false" placeholder="[Intro]&#10;&#10;C  G  C  C/G&#10;&#10;[Verse 1]&#10;&#10;C    Em  Am        F     C    G&#10;Wise men say, only fools rush in&#10;    F G     Am   F          C    G    C&#10;But I can't help falling in love with you"></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <button id="btn-modal-cancel" type="button" class="btn btn-secondary">Cancel</button>
+          <button id="btn-modal-save" type="submit" class="btn btn-primary">Save Song</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="delete-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="delete-modal-heading" hidden>
+    <div class="modal-dialog modal-sm">
+      <div class="modal-header">
+        <h2 id="delete-modal-heading" class="modal-title">Delete Song</h2>
+        <button id="btn-delete-close" type="button" class="btn btn-ghost btn-icon" aria-label="Close dialog">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="delete-confirm-text" class="confirm-text">Are you sure you want to delete this song?</p>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-delete-cancel" type="button" class="btn btn-secondary">Cancel</button>
+        <button id="btn-delete-confirm" type="button" class="btn btn-danger">Delete Song</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chord hover preview popover -->
+  <div id="chord-popover" class="chord-popover" role="tooltip" aria-hidden="true" hidden>
+    <div class="chord-popover-head">
+      <span id="chord-popover-name" class="chord-popover-name"></span>
+      <span id="chord-popover-quality" class="chord-popover-quality"></span>
+    </div>
+    <div id="chord-popover-diagram" class="chord-popover-diagram"></div>
+    <div id="chord-popover-notes" class="chord-popover-notes"></div>
+  </div>
+
+  <!-- Live feedback toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  {{ initial_songs|json_script:"initial-songs-data" }}
+  <script src="{% static 'songs/app.js' %}"></script>
+</body>
+</html>

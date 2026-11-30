@@ -1,0 +1,147 @@
+import json
+from urllib.parse import urlparse
+
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, render
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods
+
+from .models import Song
+
+
+def _is_valid_ajax_origin(request):
+    if request.headers.get('X-Requested-With') != 'XMLHttpRequest':
+        return False
+    origin = request.headers.get('Origin')
+    if origin:
+        parsed = urlparse(origin)
+        allowed_host = request.headers.get('X-Forwarded-Host') or request.get_host()
+        if parsed.netloc and allowed_host and parsed.netloc != allowed_host:
+            return False
+    return True
+
+
+def _parse_json_body(request):
+    try:
+        data = json.loads(request.body.decode('utf-8'))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return data
+
+
+def index(request):
+    songs = list(Song.objects.all())
+    songs_data = [song.to_dict() for song in songs]
+    return render(request, 'songs/index.html', {
+        'initial_songs': songs_data,
+    })
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'POST'])
+def songs_collection(request):
+    if request.method == 'GET':
+        songs = [song.to_dict() for song in Song.objects.all()]
+        return JsonResponse({'songs': songs})
+
+    if not _is_valid_ajax_origin(request):
+        return JsonResponse({'error': 'Invalid request origin or header.'}, status=403)
+
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
+
+    title = str(data.get('title', '')).strip()
+    artist = str(data.get('artist', '')).strip()
+    content = str(data.get('content', ''))
+
+    if not title:
+        return JsonResponse({'error': 'Song title is required.'}, status=400)
+    if not content.strip():
+        return JsonResponse({'error': 'Lyrics and chords content cannot be empty.'}, status=400)
+
+    try:
+        default_transpose = int(data.get('default_transpose', 0))
+    except (TypeError, ValueError):
+        return JsonResponse({'error': 'Transpose must be an integer.'}, status=400)
+
+    try:
+        scroll_speed = max(1, min(20, int(data.get('scroll_speed', 4))))
+    except (TypeError, ValueError):
+        return JsonResponse({'error': 'Scroll speed must be an integer.'}, status=400)
+
+    simplify_default = bool(data.get('simplify_default', False))
+    accidental_mode = str(data.get('accidental_mode', 'auto'))
+    if accidental_mode not in ('auto', 'sharp', 'flat'):
+        accidental_mode = 'auto'
+
+    song = Song.objects.create(
+        title=title[:200],
+        artist=artist[:200],
+        content=content,
+        default_transpose=default_transpose,
+        simplify_default=simplify_default,
+        scroll_speed=scroll_speed,
+        accidental_mode=accidental_mode,
+    )
+    return JsonResponse({'song': song.to_dict()}, status=201)
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'PUT', 'PATCH', 'DELETE'])
+def song_detail(request, song_id):
+    song = get_object_or_404(Song, pk=song_id)
+
+    if request.method == 'GET':
+        return JsonResponse({'song': song.to_dict()})
+
+    if not _is_valid_ajax_origin(request):
+        return JsonResponse({'error': 'Invalid request origin or header.'}, status=403)
+
+    if request.method == 'DELETE':
+        song.delete()
+        return JsonResponse({'deleted': True, 'id': song_id})
+
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
+
+    if 'title' in data:
+        title = str(data['title']).strip()
+        if not title:
+            return JsonResponse({'error': 'Song title cannot be empty.'}, status=400)
+        song.title = title[:200]
+
+    if 'artist' in data:
+        song.artist = str(data['artist']).strip()[:200]
+
+    if 'content' in data:
+        content = str(data['content'])
+        if not content.strip():
+            return JsonResponse({'error': 'Lyrics and chords content cannot be empty.'}, status=400)
+        song.content = content
+
+    if 'default_transpose' in data:
+        try:
+            song.default_transpose = int(data['default_transpose'])
+        except (TypeError, ValueError):
+            return JsonResponse({'error': 'Transpose must be an integer.'}, status=400)
+
+    if 'simplify_default' in data:
+        song.simplify_default = bool(data['simplify_default'])
+
+    if 'scroll_speed' in data:
+        try:
+            song.scroll_speed = max(1, min(20, int(data['scroll_speed'])))
+        except (TypeError, ValueError):
+            return JsonResponse({'error': 'Scroll speed must be an integer.'}, status=400)
+
+    if 'accidental_mode' in data:
+        mode = str(data['accidental_mode'])
+        if mode in ('auto', 'sharp', 'flat'):
+            song.accidental_mode = mode
+
+    song.save()
+    return JsonResponse({'song': song.to_dict()})

@@ -1,0 +1,6 @@
+{
+  "name": "ChordSheet",
+  "description": "A Django songbook and chord sheet workspace for storing lyrics with inline chords, transposing keys, simplifying complex chords, and performing with autoscroll.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
