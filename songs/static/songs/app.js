@@ -275,7 +275,9 @@
     songs = [];
   }
 
-  // The selected song lives in the URL (?song=<id>) so it survives a refresh
+  const SONGS_PER_PAGE = 10;
+
+  // The selected song, page and filter live in the URL (?song=<id>&page=<n>&q=<text>) so they survive a refresh
   function songIdFromUrl(songList) {
     const id = Number(new URLSearchParams(window.location.search).get('song'));
     if (songList.some((s) => s.id === id)) return id;
@@ -286,6 +288,7 @@
     songs,
     activeSongId: songIdFromUrl(songs),
     searchQuery: '',
+    page: 1,
     editingSongId: null,
     deletingSongId: null,
     autoscroll: {
@@ -316,6 +319,10 @@
     btnEmptyAdd: document.getElementById('btn-empty-add'),
     songSearch: document.getElementById('song-search'),
     songCountLabel: document.getElementById('song-count-label'),
+    songPager: document.getElementById('song-pager'),
+    btnPagePrev: document.getElementById('btn-page-prev'),
+    btnPageNext: document.getElementById('btn-page-next'),
+    pageLabel: document.getElementById('page-label'),
     songList: document.getElementById('song-list'),
 
     activeSongTitle: document.getElementById('active-song-title'),
@@ -504,15 +511,49 @@
     updateSidebarButton();
   }
 
-  function renderSidebar() {
+  function getFilteredSongs() {
     const query = state.searchQuery.trim().toLowerCase();
-    const filtered = state.songs.filter((song) => {
+    return state.songs.filter((song) => {
       if (!query) return true;
       return (
         song.title.toLowerCase().includes(query) ||
         (song.artist && song.artist.toLowerCase().includes(query))
       );
     });
+  }
+
+  function countPages() {
+    return Math.max(1, Math.ceil(getFilteredSongs().length / SONGS_PER_PAGE));
+  }
+
+  function showActiveSongPage() {
+    const index = getFilteredSongs().findIndex((song) => song.id === state.activeSongId);
+    state.page = Math.floor(Math.max(index, 0) / SONGS_PER_PAGE) + 1;
+  }
+
+  function goToPage(page) {
+    state.page = page;
+    renderSidebar();
+    syncUrl('pushState');
+    dom.songList.scrollTop = 0;
+    // Keep keyboard focus in the pager when the clicked button becomes disabled
+    if (dom.btnPageNext.disabled) dom.btnPagePrev.focus();
+    if (dom.btnPagePrev.disabled) dom.btnPageNext.focus();
+  }
+
+  function renderPager() {
+    const pages = countPages();
+    state.page = Math.min(Math.max(state.page, 1), pages);
+    dom.songPager.hidden = pages === 1;
+    dom.pageLabel.textContent = `Page ${state.page} of ${pages}`;
+    dom.btnPagePrev.disabled = state.page === 1;
+    dom.btnPageNext.disabled = state.page === pages;
+  }
+
+  function renderSidebar() {
+    const query = state.searchQuery.trim();
+    const filtered = getFilteredSongs();
+    renderPager();
 
     const total = state.songs.length;
     dom.songCountLabel.textContent =
@@ -533,7 +574,8 @@
       return;
     }
 
-    for (const song of filtered) {
+    const start = (state.page - 1) * SONGS_PER_PAGE;
+    for (const song of filtered.slice(start, start + SONGS_PER_PAGE)) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'song-item' + (song.id === state.activeSongId ? ' active' : '');
@@ -776,15 +818,38 @@
     } else {
       url.searchParams.set('song', state.activeSongId);
     }
+    if (countPages() > 1) {
+      url.searchParams.set('page', state.page);
+    } else {
+      url.searchParams.delete('page');
+    }
+    const query = state.searchQuery.trim();
+    if (query) {
+      url.searchParams.set('q', query);
+    } else {
+      url.searchParams.delete('q');
+    }
     if (url.href !== window.location.href) {
       window.history[method](null, '', url);
     }
   }
 
+  function readListFromUrl() {
+    const params = new URLSearchParams(window.location.search);
+    state.searchQuery = params.get('q') || '';
+    dom.songSearch.value = state.searchQuery;
+    const page = Number(params.get('page'));
+    if (Number.isInteger(page) && page > 0) {
+      state.page = page;
+    } else {
+      showActiveSongPage();
+    }
+  }
+
   function renderAll() {
     const song = getActiveSong();
+    renderSidebar(); // Also corrects an out-of-range page before it goes in the URL
     syncUrl();
-    renderSidebar();
     renderToolbar(song);
     renderSheet(song);
     renderPlayer(song);
@@ -1335,6 +1400,7 @@
       state.activeSongId = songId;
       dom.sheetViewport.scrollTop = 0;
     }
+    readListFromUrl();
     renderAll();
   });
 
@@ -1353,8 +1419,17 @@
 
   dom.songSearch.addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
+    if (state.searchQuery.trim()) {
+      state.page = 1;
+    } else {
+      showActiveSongPage();
+    }
     renderSidebar();
+    syncUrl();
   });
+
+  dom.btnPagePrev.addEventListener('click', () => goToPage(state.page - 1));
+  dom.btnPageNext.addEventListener('click', () => goToPage(state.page + 1));
 
   dom.btnAddSong.addEventListener('click', () => {
     closeMobileSidebar();
@@ -1439,6 +1514,7 @@
         });
         state.songs.unshift(song);
         state.activeSongId = song.id;
+        showActiveSongPage();
         dom.sheetViewport.scrollTop = 0;
         showToast('Song saved');
       }
@@ -1462,6 +1538,7 @@
       state.songs = state.songs.filter((s) => s.id !== idToDelete);
       if (state.activeSongId === idToDelete) {
         state.activeSongId = state.songs.length > 0 ? state.songs[0].id : null;
+        showActiveSongPage();
         dom.sheetViewport.scrollTop = 0;
       }
       closeDeleteModal();
@@ -2128,5 +2205,6 @@
   // Initialize
   initTheme();
   updateSidebarButton();
+  readListFromUrl();
   renderAll();
 })();

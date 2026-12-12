@@ -213,6 +213,27 @@ a:focus-visible {
   gap: 2px;
 }
 
+.song-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.song-pager .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  pointer-events: none;
+}
+
+.page-label {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .song-item {
   width: 100%;
   text-align: left;
@@ -1211,6 +1232,7 @@ a:focus-visible {
   [data-sidebar="collapsed"] .sidebar-search,
   [data-sidebar="collapsed"] .sidebar-meta,
   [data-sidebar="collapsed"] .song-list,
+  [data-sidebar="collapsed"] .song-pager,
   [data-sidebar="collapsed"] #btn-add-song span {
     display: none;
   }
