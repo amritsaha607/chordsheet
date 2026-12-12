@@ -275,9 +275,16 @@
     songs = [];
   }
 
+  // The selected song lives in the URL (?song=<id>) so it survives a refresh
+  function songIdFromUrl(songList) {
+    const id = Number(new URLSearchParams(window.location.search).get('song'));
+    if (songList.some((s) => s.id === id)) return id;
+    return songList.length > 0 ? songList[0].id : null;
+  }
+
   const state = {
     songs,
-    activeSongId: songs.length > 0 ? songs[0].id : null,
+    activeSongId: songIdFromUrl(songs),
     searchQuery: '',
     editingSongId: null,
     deletingSongId: null,
@@ -513,6 +520,7 @@
           stopAutoscroll();
           state.activeSongId = song.id;
           dom.sheetViewport.scrollTop = 0;
+          syncUrl('pushState');
           renderAll();
         }
         closeMobileSidebar();
@@ -716,8 +724,21 @@
     dom.videoFrame.replaceChildren(iframe);
   }
 
+  function syncUrl(method = 'replaceState') {
+    const url = new URL(window.location.href);
+    if (state.activeSongId === null) {
+      url.searchParams.delete('song');
+    } else {
+      url.searchParams.set('song', state.activeSongId);
+    }
+    if (url.href !== window.location.href) {
+      window.history[method](null, '', url);
+    }
+  }
+
   function renderAll() {
     const song = getActiveSong();
+    syncUrl();
     renderSidebar();
     renderToolbar(song);
     renderSheet(song);
@@ -833,6 +854,17 @@
   }
 
   // --- Event Handlers ---
+  // Back/forward between songs
+  window.addEventListener('popstate', () => {
+    const songId = songIdFromUrl(state.songs);
+    if (songId !== state.activeSongId) {
+      stopAutoscroll();
+      state.activeSongId = songId;
+      dom.sheetViewport.scrollTop = 0;
+    }
+    renderAll();
+  });
+
   dom.btnMobileMenu.addEventListener('click', openMobileSidebar);
   dom.sidebarBackdrop.addEventListener('click', closeMobileSidebar);
 
