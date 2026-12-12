@@ -1,20 +1,36 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# ChordSheet
 
-# Run and deploy your AI Studio app
+## Overview
 
-This contains everything you need to run your app locally.
+A Django web app for storing and viewing song lyrics with chords. Songs are saved in a local SQLite database.
 
-View your app in AI Studio: https://ai.studio/apps/2028bae8-67fd-47bb-960f-3d2611d28386
+- Add, edit, delete and search songs
+- Transpose chords, with a choice of sharps or flats
+- Simplify complex chords to basic major or minor
+- Preview guitar chord diagrams and hear how chords sound
+- Autoscroll at an adjustable speed
+- Switch between light and dark themes
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
+**Prerequisites:** Python 3.8–3.12
 
+From the project root (macOS/Linux):
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py runserver
+```
+
+On Windows, activate with `.venv\Scripts\activate` instead.
+
+Open http://127.0.0.1:8000/. On a new database, `migrate` also adds starter songs.
+
+**Optional**
+
+- **Admin:** run `python manage.py createsuperuser`, then sign in at `/admin/`.
+- **Stay signed in across restarts:** set `DJANGO_SECRET_KEY` to a fixed value.
+- **Run tests:** `python manage.py test`
