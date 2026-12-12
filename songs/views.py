@@ -7,6 +7,9 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from .models import Song
+from .youtube import extract_video_id
+
+INVALID_YOUTUBE_LINK = 'Please enter a valid link to a YouTube or YouTube Music video.'
 
 
 def _is_valid_ajax_origin(request):
@@ -29,6 +32,12 @@ def _parse_json_body(request):
     if not isinstance(data, dict):
         return None
     return data
+
+
+def _parse_youtube_url(value):
+    """Return '' for a blank link, the video ID for a valid one, or None if invalid."""
+    url = str(value or '').strip()
+    return extract_video_id(url) if url else ''
 
 
 def index(request):
@@ -62,6 +71,10 @@ def songs_collection(request):
     if not content.strip():
         return JsonResponse({'error': 'Lyrics and chords content cannot be empty.'}, status=400)
 
+    youtube_id = _parse_youtube_url(data.get('youtube_url'))
+    if youtube_id is None:
+        return JsonResponse({'error': INVALID_YOUTUBE_LINK}, status=400)
+
     try:
         default_transpose = int(data.get('default_transpose', 0))
     except (TypeError, ValueError):
@@ -81,6 +94,7 @@ def songs_collection(request):
         title=title[:200],
         artist=artist[:200],
         content=content,
+        youtube_id=youtube_id,
         default_transpose=default_transpose,
         simplify_default=simplify_default,
         scroll_speed=scroll_speed,
@@ -122,6 +136,12 @@ def song_detail(request, song_id):
         if not content.strip():
             return JsonResponse({'error': 'Lyrics and chords content cannot be empty.'}, status=400)
         song.content = content
+
+    if 'youtube_url' in data:
+        youtube_id = _parse_youtube_url(data['youtube_url'])
+        if youtube_id is None:
+            return JsonResponse({'error': INVALID_YOUTUBE_LINK}, status=400)
+        song.youtube_id = youtube_id
 
     if 'default_transpose' in data:
         try:

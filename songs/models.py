@@ -1,10 +1,20 @@
+from django.core.validators import RegexValidator
 from django.db import models
+
+from .youtube import VIDEO_ID_PATTERN
 
 
 class Song(models.Model):
     title = models.CharField(max_length=200)
     artist = models.CharField(max_length=200, blank=True, default='')
     content = models.TextField()
+    youtube_id = models.CharField(
+        'YouTube video ID',
+        max_length=11,
+        blank=True,
+        default='',
+        validators=[RegexValidator(VIDEO_ID_PATTERN, 'Enter an 11-character YouTube video ID.')],
+    )
     default_transpose = models.IntegerField(default=0)
     simplify_default = models.BooleanField(default=False)
     scroll_speed = models.IntegerField(default=4)
@@ -21,6 +31,7 @@ class Song(models.Model):
             'title': self.title,
             'artist': self.artist,
             'content': self.content,
+            'youtube_id': self.youtube_id,
             'default_transpose': self.default_transpose,
             'simplify_default': self.simplify_default,
             'scroll_speed': self.scroll_speed,

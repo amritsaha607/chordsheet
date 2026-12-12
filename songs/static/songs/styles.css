@@ -260,6 +260,7 @@ a:focus-visible {
 
 /* Main Workspace */
 .workspace {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -693,6 +694,86 @@ a:focus-visible {
   font-weight: 400;
 }
 
+/* Video Player (YouTube requires at least 200x200px) */
+.video-player {
+  position: absolute;
+  right: 24px;
+  bottom: 24px;
+  width: 356px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background-color: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  z-index: 20;
+}
+
+.video-player-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+}
+
+.video-player-title {
+  min-width: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.video-player-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 32px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.video-player-btn:hover {
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.video-player-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+.video-frame {
+  height: 200px;
+  overflow: hidden;
+  background-color: #000000;
+}
+
+.video-frame iframe {
+  display: block;
+  width: 100%;
+  height: 200px;
+  border: 0;
+}
+
+.video-player.minimized {
+  width: 240px;
+}
+
+.video-player.minimized .video-frame {
+  height: 0;
+  visibility: hidden;
+}
+
+.video-player.minimized .video-player-btn svg {
+  transform: rotate(180deg);
+}
+
 /* Chord Hover Preview Popover */
 .chord-popover {
   position: fixed;
@@ -1012,6 +1093,20 @@ a:focus-visible {
 
   .sheet-body {
     font-size: 0.9rem;
+  }
+
+  /* Sit below the sheet instead of covering it */
+  .video-player {
+    position: static;
+    flex-shrink: 0;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .video-player,
+  .video-player.minimized {
+    width: 100%;
   }
 
   .form-row {

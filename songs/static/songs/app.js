@@ -288,6 +288,7 @@
       accumulator: 0,
     },
     savePrefTimer: null,
+    playerVisible: true,
   };
 
   // --- DOM References ---
@@ -326,6 +327,13 @@
     speedValue: document.getElementById('speed-value'),
     btnScrollTop: document.getElementById('btn-scroll-top'),
 
+    playerControls: document.getElementById('player-controls'),
+    btnPlayerToggle: document.getElementById('btn-player-toggle'),
+    videoPlayer: document.getElementById('video-player'),
+    videoPlayerTitle: document.getElementById('video-player-title'),
+    btnPlayerMinimize: document.getElementById('btn-player-minimize'),
+    videoFrame: document.getElementById('video-frame'),
+
     sheetViewport: document.getElementById('sheet-viewport'),
     emptyState: document.getElementById('empty-state'),
     songSheet: document.getElementById('song-sheet'),
@@ -341,6 +349,7 @@
     formError: document.getElementById('form-error'),
     inputTitle: document.getElementById('input-title'),
     inputArtist: document.getElementById('input-artist'),
+    inputYoutube: document.getElementById('input-youtube'),
     inputContent: document.getElementById('input-content'),
 
     deleteModal: document.getElementById('delete-modal'),
@@ -669,11 +678,50 @@
     }
   }
 
+  // --- Video Player ---
+  // Minimizing only clips the iframe, so playback continues
+  function setPlayerMinimized(minimized) {
+    const label = minimized ? 'Expand player' : 'Minimize player';
+    dom.videoPlayer.classList.toggle('minimized', minimized);
+    dom.btnPlayerMinimize.setAttribute('aria-expanded', String(!minimized));
+    dom.btnPlayerMinimize.setAttribute('aria-label', label);
+    dom.btnPlayerMinimize.title = label;
+  }
+
+  function renderPlayer(song) {
+    const videoId = song ? song.youtube_id : '';
+    dom.playerControls.hidden = !videoId;
+    dom.btnPlayerToggle.setAttribute('aria-pressed', String(state.playerVisible));
+
+    const nextId = state.playerVisible ? videoId : '';
+    dom.videoPlayer.hidden = !nextId;
+    dom.videoPlayerTitle.textContent = song ? song.title : '';
+
+    // Keep the existing iframe when the video is unchanged so playback isn't interrupted
+    if ((dom.videoPlayer.dataset.videoId || '') === nextId) return;
+    dom.videoPlayer.dataset.videoId = nextId;
+    setPlayerMinimized(false);
+
+    if (!nextId) {
+      dom.videoFrame.replaceChildren();
+      return;
+    }
+
+    const iframe = document.createElement('iframe');
+    iframe.title = `YouTube video: ${song.title}`;
+    iframe.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+    // YouTube rejects embeds without a referrer, which Django's default policy strips
+    iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+    iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(nextId)}?playsinline=1`;
+    dom.videoFrame.replaceChildren(iframe);
+  }
+
   function renderAll() {
     const song = getActiveSong();
     renderSidebar();
     renderToolbar(song);
     renderSheet(song);
+    renderPlayer(song);
   }
 
   // --- Autoscroll Engine ---
@@ -756,6 +804,9 @@
 
     dom.inputTitle.value = songToEdit ? songToEdit.title : '';
     dom.inputArtist.value = songToEdit ? (songToEdit.artist || '') : '';
+    dom.inputYoutube.value = songToEdit && songToEdit.youtube_id
+      ? `https://www.youtube.com/watch?v=${songToEdit.youtube_id}`
+      : '';
     dom.inputContent.value = songToEdit ? songToEdit.content : '';
 
     dom.songModal.hidden = false;
@@ -828,6 +879,7 @@
     e.preventDefault();
     const title = dom.inputTitle.value.trim();
     const artist = dom.inputArtist.value.trim();
+    const youtubeUrl = dom.inputYoutube.value.trim();
     const content = dom.inputContent.value;
 
     if (!title) {
@@ -851,6 +903,7 @@
         const { song } = await apiRequest(`/api/songs/${state.editingSongId}/`, 'PUT', {
           title,
           artist,
+          youtube_url: youtubeUrl,
           content,
         });
         state.songs = state.songs.map((s) => (s.id === song.id ? song : s));
@@ -860,6 +913,7 @@
         const { song } = await apiRequest('/api/songs/', 'POST', {
           title,
           artist,
+          youtube_url: youtubeUrl,
           content,
         });
         state.songs.unshift(song);
@@ -897,6 +951,15 @@
     } finally {
       dom.btnDeleteConfirm.disabled = false;
     }
+  });
+
+  dom.btnPlayerToggle.addEventListener('click', () => {
+    state.playerVisible = !state.playerVisible;
+    renderPlayer(getActiveSong());
+  });
+
+  dom.btnPlayerMinimize.addEventListener('click', () => {
+    setPlayerMinimized(!dom.videoPlayer.classList.contains('minimized'));
   });
 
   // Transpose & Simplify Controls

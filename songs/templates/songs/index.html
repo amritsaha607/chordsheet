@@ -116,6 +116,14 @@
             </div>
             <button id="btn-scroll-top" type="button" class="btn btn-text btn-xs" title="Scroll back to top">Top</button>
           </div>
+
+          <!-- Video Player Control -->
+          <div id="player-controls" class="control-group" hidden>
+            <button id="btn-player-toggle" type="button" class="btn btn-toggle" aria-pressed="true" title="Show or hide the video player (hiding stops playback)">
+              <span class="toggle-indicator" aria-hidden="true"></span>
+              <span>Player</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -136,6 +144,17 @@
           <div id="sheet-body" class="sheet-body"></div>
         </article>
       </main>
+
+      <!-- YouTube player (iframe is inserted by app.js) -->
+      <aside id="video-player" class="video-player" aria-label="Song video" hidden>
+        <div class="video-player-bar">
+          <span id="video-player-title" class="video-player-title"></span>
+          <button id="btn-player-minimize" type="button" class="video-player-btn" aria-controls="video-frame" aria-expanded="true" aria-label="Minimize player" title="Minimize player">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+        </div>
+        <div id="video-frame" class="video-frame"></div>
+      </aside>
     </div>
   </div>
 
@@ -161,6 +180,14 @@
             <label for="input-artist">Artist</label>
             <input id="input-artist" name="artist" type="text" maxlength="200" placeholder="e.g. Elvis Presley">
           </div>
+        </div>
+
+        <div class="form-field">
+          <div class="label-row">
+            <label for="input-youtube">YouTube Link</label>
+            <span class="field-hint">Optional. YouTube Music links work too</span>
+          </div>
+          <input id="input-youtube" name="youtube_url" type="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off">
         </div>
 
         <div class="form-field">

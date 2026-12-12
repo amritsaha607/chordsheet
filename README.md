@@ -8,6 +8,7 @@ A Django web app for storing and viewing song lyrics with chords. Songs are save
 - Transpose chords, with a choice of sharps or flats
 - Simplify complex chords to basic major or minor
 - Preview guitar chord diagrams and hear how chords sound
+- Play a song's YouTube video alongside its chords
 - Autoscroll at an adjustable speed
 - Switch between light and dark themes
 

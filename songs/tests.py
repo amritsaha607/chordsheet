@@ -1,7 +1,8 @@
 import json
 
-from django.test import Client, TestCase
+from django.test import Client, SimpleTestCase, TestCase
 from .models import Song
+from .youtube import extract_video_id
 
 
 class SongApiTests(TestCase):
@@ -65,3 +66,64 @@ class SongApiTests(TestCase):
             content_type='application/json',
         )
         self.assertEqual(resp.status_code, 403)
+
+    def test_youtube_link_create_update_and_clear(self):
+        def send(method, url, payload):
+            return getattr(self.client, method)(
+                url, data=json.dumps(payload), content_type='application/json', **self.ajax_headers,
+            )
+
+        resp = send('post', '/api/songs/', {
+            'title': 'X', 'content': 'C G', 'youtube_url': 'https://youtu.be/dQw4w9WgXcQ?si=abc',
+        })
+        self.assertEqual(resp.status_code, 201)
+        self.assertEqual(resp.json()['song']['youtube_id'], 'dQw4w9WgXcQ')
+        url = f"/api/songs/{resp.json()['song']['id']}/"
+
+        # Saving other preferences must not drop the video
+        resp = send('patch', url, {'scroll_speed': 6})
+        self.assertEqual(resp.json()['song']['youtube_id'], 'dQw4w9WgXcQ')
+
+        resp = send('patch', url, {'youtube_url': 'https://example.com/watch?v=dQw4w9WgXcQ'})
+        self.assertEqual(resp.status_code, 400)
+
+        resp = send('patch', url, {'youtube_url': ''})
+        self.assertEqual(resp.json()['song']['youtube_id'], '')
+
+    def test_create_rejects_invalid_youtube_link(self):
+        resp = self.client.post(
+            '/api/songs/',
+            data=json.dumps({'title': 'Bad link', 'content': 'C G', 'youtube_url': 'not a link'}),
+            content_type='application/json',
+            **self.ajax_headers,
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(Song.objects.filter(title='Bad link').exists())
+
+
+class ExtractVideoIdTests(SimpleTestCase):
+    def test_supported_links(self):
+        for url in (
+            'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'https://www.youtube.com/watch?list=PL123&v=dQw4w9WgXcQ&t=42s',
+            'https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=abc',
+            'https://m.youtube.com/watch?v=dQw4w9WgXcQ',
+            'https://youtu.be/dQw4w9WgXcQ?si=abc',
+            'https://www.youtube.com/embed/dQw4w9WgXcQ',
+            'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+            'youtube.com/watch?v=dQw4w9WgXcQ',
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(extract_video_id(url), 'dQw4w9WgXcQ')
+
+    def test_rejected_links(self):
+        for url in (
+            'https://www.youtube.com/playlist?list=PL123',
+            'https://www.youtube.com/watch?v=short',
+            'https://youtube.com.evil.com/watch?v=dQw4w9WgXcQ',
+            'javascript://youtube.com/watch?v=dQw4w9WgXcQ',
+            'https://[bad/watch?v=dQw4w9WgXcQ',
+            'https://youtu.be/',
+        ):
+            with self.subTest(url=url):
+                self.assertIsNone(extract_video_id(url))
