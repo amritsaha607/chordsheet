@@ -1,5 +1,6 @@
 """Song lookups against external services: LRCLIB for lyrics, YouTube for videos."""
 import json
+import re
 from html import unescape
 from http.client import HTTPException
 from urllib.error import HTTPError
@@ -8,6 +9,7 @@ from urllib.request import Request, urlopen
 
 LRCLIB_URL = 'https://lrclib.net/api/search'
 YOUTUBE_URL = 'https://www.googleapis.com/youtube/v3/search'
+YOUTUBE_DETAILS_URL = 'https://www.googleapis.com/youtube/v3/videos'
 TIMEOUT_SECONDS = 10
 MAX_LYRICS = 8
 MAX_VIDEOS = 6
@@ -63,6 +65,30 @@ def _youtube_error_message(error):
     return 'YouTube search is unavailable right now. Please try again.'
 
 
+def _parse_duration(value):
+    """Convert an ISO 8601 duration such as PT5M6S to seconds (0 if unknown)."""
+    match = re.fullmatch(r'P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?', value or '')
+    if not match:
+        return 0
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
+def _fetch_durations(video_ids, api_key):
+    """Return {video ID: seconds}. Search results don't include durations."""
+    if not video_ids:
+        return {}
+    params = {'part': 'contentDetails', 'id': ','.join(video_ids)}
+    try:
+        data = _get_json(YOUTUBE_DETAILS_URL, params, {'X-Goog-Api-Key': api_key})
+    except (OSError, HTTPException, ValueError):
+        return {}  # Results are still useful without durations
+    return {
+        item['id']: _parse_duration(item.get('contentDetails', {}).get('duration'))
+        for item in data.get('items', [])
+    }
+
+
 def search_videos(query, api_key):
     params = {
         'part': 'snippet',
@@ -79,13 +105,16 @@ def search_videos(query, api_key):
     except (OSError, HTTPException, ValueError) as exc:
         raise SearchError('YouTube search is unavailable right now. Please try again.') from exc
 
+    items = data.get('items', [])
+    durations = _fetch_durations([item['id']['videoId'] for item in items], api_key)
     return [
         {
             'id': item['id']['videoId'],
             # YouTube returns HTML-escaped titles
             'title': unescape(item['snippet']['title']),
             'channel': unescape(item['snippet']['channelTitle']),
+            'duration': durations.get(item['id']['videoId'], 0),
             'thumbnail': item['snippet']['thumbnails']['default']['url'],
         }
-        for item in data.get('items', [])
+        for item in items
     ]

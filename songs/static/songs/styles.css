@@ -1042,6 +1042,11 @@ a:focus-visible {
   color: var(--text-secondary);
 }
 
+.finder-match-status {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
 .finder-list {
   max-height: 232px;
   overflow-y: auto;
@@ -1113,6 +1118,13 @@ a:focus-visible {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.finder-item-badge {
+  align-self: flex-start;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--accent);
 }
 
 .finder-item-title {

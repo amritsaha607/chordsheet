@@ -5,6 +5,7 @@ from urllib.error import HTTPError, URLError
 
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from .models import Song
+from .search import _parse_duration
 from .youtube import extract_video_id
 
 
@@ -167,18 +168,33 @@ class SearchApiTests(SimpleTestCase):
 
     @override_settings(YOUTUBE_API_KEY='secret')
     def test_videos_with_key(self, urlopen):
-        self.respond(urlopen, {'items': [{
+        found = {'items': [{
             'id': {'videoId': 'dQw4w9WgXcQ'},
             'snippet': {
                 'title': 'Can&#39;t Help', 'channelTitle': 'A &amp; B',
                 'thumbnails': {'default': {'url': 'https://i.ytimg.com/x.jpg'}},
             },
-        }]})
-        self.assertEqual(self.search('videos').json()['results'], [{
-            'id': 'dQw4w9WgXcQ', 'title': "Can't Help", 'channel': 'A & B',
+        }]}
+        details = {'items': [{'id': 'dQw4w9WgXcQ', 'contentDetails': {'duration': 'PT5M6S'}}]}
+        expected = {
+            'id': 'dQw4w9WgXcQ', 'title': "Can't Help", 'channel': 'A & B', 'duration': 306,
             'thumbnail': 'https://i.ytimg.com/x.jpg',
-        }])
-        self.assertNotIn('secret', urlopen.call_args[0][0].full_url)
+        }
+        urlopen.side_effect = [io.BytesIO(json.dumps(body).encode()) for body in (found, details)]
+        self.assertEqual(self.search('videos').json()['results'], [expected])
+        for call in urlopen.call_args_list:
+            self.assertNotIn('secret', call[0][0].full_url)
+
+        # Videos are still listed when the duration lookup fails
+        urlopen.side_effect = [io.BytesIO(json.dumps(found).encode()), URLError('down')]
+        self.assertEqual(self.search('videos').json()['results'], [{**expected, 'duration': 0}])
+
+    def test_parse_duration(self, urlopen):
+        for value, seconds in (
+            ('PT5M6S', 306), ('PT45S', 45), ('PT1H2M', 3720), ('P1DT1S', 86401), ('P0D', 0), ('', 0), (None, 0),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(_parse_duration(value), seconds)
 
     @override_settings(YOUTUBE_API_KEY='secret')
     def test_videos_quota_exceeded(self, urlopen):
