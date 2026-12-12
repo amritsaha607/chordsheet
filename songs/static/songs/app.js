@@ -309,6 +309,8 @@
   const dom = {
     sidebar: document.getElementById('sidebar'),
     sidebarBackdrop: document.getElementById('sidebar-backdrop'),
+    btnSidebarSearch: document.getElementById('btn-sidebar-search'),
+    btnSidebarCollapse: document.getElementById('btn-sidebar-collapse'),
     btnMobileMenu: document.getElementById('btn-mobile-menu'),
     btnAddSong: document.getElementById('btn-add-song'),
     btnEmptyAdd: document.getElementById('btn-empty-add'),
@@ -473,6 +475,33 @@
   function openMobileSidebar() {
     dom.sidebar.classList.add('open');
     dom.sidebarBackdrop.classList.add('open');
+  }
+
+  // On wide screens the sidebar collapses to a strip; on small ones it's a drawer
+  function isSidebarCollapsed() {
+    return document.documentElement.dataset.sidebar === 'collapsed';
+  }
+
+  function updateSidebarButton() {
+    const collapsed = isSidebarCollapsed();
+    const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+    dom.btnSidebarCollapse.setAttribute('aria-expanded', String(!collapsed));
+    dom.btnSidebarCollapse.setAttribute('aria-label', label);
+    dom.btnSidebarCollapse.title = label;
+  }
+
+  function setSidebarCollapsed(collapsed) {
+    if (collapsed) {
+      document.documentElement.dataset.sidebar = 'collapsed';
+    } else {
+      delete document.documentElement.dataset.sidebar;
+    }
+    try {
+      localStorage.setItem('chordsheet-sidebar', collapsed ? 'collapsed' : 'expanded');
+    } catch {
+      // Ignore storage access restrictions
+    }
+    updateSidebarButton();
   }
 
   function renderSidebar() {
@@ -1310,6 +1339,11 @@
   });
 
   dom.btnMobileMenu.addEventListener('click', openMobileSidebar);
+  dom.btnSidebarCollapse.addEventListener('click', () => setSidebarCollapsed(!isSidebarCollapsed()));
+  dom.btnSidebarSearch.addEventListener('click', () => {
+    setSidebarCollapsed(false);
+    dom.songSearch.focus();
+  });
   dom.sidebarBackdrop.addEventListener('click', closeMobileSidebar);
 
   dom.btnThemeToggle.addEventListener('click', () => {
@@ -2093,5 +2127,6 @@
 
   // Initialize
   initTheme();
+  updateSidebarButton();
   renderAll();
 })();

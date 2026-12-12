@@ -137,7 +137,16 @@ a:focus-visible {
   padding: 16px 16px 12px;
 }
 
+.sidebar-collapse {
+  margin: 0 -6px 0 -4px;
+}
+
+.sidebar .sidebar-search-btn {
+  display: none;
+}
+
 .brand-wordmark {
+  margin-right: auto;
   font-family: var(--font-display);
   font-size: 1.25rem;
   font-weight: 700;
@@ -1187,6 +1196,45 @@ a:focus-visible {
   display: none;
 }
 
+/* Collapsed sidebar: a slim strip with just the main buttons */
+@media (min-width: 961px) {
+  [data-sidebar="collapsed"] .sidebar {
+    width: 64px;
+  }
+
+  [data-sidebar="collapsed"] .sidebar-header {
+    flex-direction: column;
+    padding: 16px 0;
+  }
+
+  [data-sidebar="collapsed"] .brand-wordmark,
+  [data-sidebar="collapsed"] .sidebar-search,
+  [data-sidebar="collapsed"] .sidebar-meta,
+  [data-sidebar="collapsed"] .song-list,
+  [data-sidebar="collapsed"] #btn-add-song span {
+    display: none;
+  }
+
+  [data-sidebar="collapsed"] #btn-add-song {
+    width: 40px;
+    min-height: 40px;
+    padding: 0;
+  }
+
+  [data-sidebar="collapsed"] .sidebar .sidebar-search-btn {
+    display: inline-flex;
+  }
+
+  [data-sidebar="collapsed"] .sidebar-collapse {
+    order: -1;
+    margin: 0;
+  }
+
+  [data-sidebar="collapsed"] .sidebar-collapse svg {
+    transform: rotate(180deg);
+  }
+}
+
 .sidebar-backdrop {
   display: none;
 }
@@ -1194,6 +1242,10 @@ a:focus-visible {
 @media (max-width: 960px) {
   .mobile-only {
     display: inline-flex;
+  }
+
+  .sidebar-collapse {
+    display: none;
   }
 
   .sidebar {
