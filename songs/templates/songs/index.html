@@ -184,11 +184,19 @@
           </div>
           <div id="finder-results" class="finder-results" hidden>
             <div class="finder-column">
-              <h3 class="finder-heading">Lyrics</h3>
+              <div class="finder-heading-row">
+                <h3 class="finder-heading">Lyrics</h3>
+                <button id="btn-english-lyrics" type="button" class="btn btn-toggle finder-toggle" aria-pressed="true" title="Turn off to see lyrics in their original script">
+                  <span class="toggle-indicator" aria-hidden="true"></span>
+                  <span>English letters</span>
+                </button>
+              </div>
               <div id="finder-lyrics" class="finder-list" aria-live="polite"></div>
             </div>
             <div class="finder-column">
-              <h3 class="finder-heading">YouTube <span id="finder-match-status" class="finder-match-status" role="status"></span></h3>
+              <div class="finder-heading-row">
+                <h3 class="finder-heading">YouTube <span id="finder-match-status" class="finder-match-status" role="status"></span></h3>
+              </div>
               <div id="finder-videos" class="finder-list" aria-live="polite"></div>
             </div>
           </div>

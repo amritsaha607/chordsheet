@@ -5,6 +5,7 @@ from urllib.error import HTTPError, URLError
 
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from .models import Song
+from .romanize import romanize, romanize_name, uses_latin_script
 from .search import _parse_duration
 from .youtube import extract_video_id
 
@@ -152,8 +153,30 @@ class SearchApiTests(SimpleTestCase):
         resp = self.search('lyrics')
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()['results'], [
-            {'title': 'Tum Tak', 'artist': 'Javed Ali', 'duration': 306, 'lyrics': 'one\ntwo'},
+            {'title': 'Tum Tak', 'artist': 'Javed Ali', 'duration': 306, 'lyrics': 'one\ntwo',
+             'romanized': False, 'original': None},
         ])
+
+    def test_lyrics_are_shown_in_english_letters(self, urlopen):
+        self.respond(urlopen, [
+            {'trackName': 'பாடல்', 'artistName': 'T', 'duration': 100, 'plainLyrics': 'நிலவிடம் வாடகை'},
+            {'trackName': 'तुम तक', 'artistName': 'जावेद अली', 'duration': 306, 'plainLyrics': 'मेरी हर मनमानी'},
+            {'trackName': 'केसरिया', 'artistName': 'Arijit', 'duration': 269, 'plainLyrics': 'मुझको इतना बताए कोई'},
+            {'trackName': 'Tum Tak (From "Raanjhanaa")', 'artistName': 'Javed Ali', 'duration': 305,
+             'plainLyrics': 'Meri har mann-maani'},
+        ])
+        results = self.search('lyrics').json()['results']
+        self.assertEqual([(song['lyrics'], song['romanized']) for song in results], [
+            ('Meri har mann-maani', False),  # Human-written version replaces the converted one
+            ('Mujhko itna bataaye koi', True),
+            ('நிலவிடம் வாடகை', False),  # Can't be converted, so it goes last
+        ])
+        self.assertEqual(results[1]['title'], 'Kesriya')
+        # Originals stay available, including for the human-written version
+        self.assertEqual(
+            results[0]['original'], {'title': 'तुम तक', 'artist': 'जावेद अली', 'lyrics': 'मेरी हर मनमानी'})
+        self.assertEqual(results[1]['original']['lyrics'], 'मुझको इतना बताए कोई')
+        self.assertIsNone(results[2]['original'])
 
     def test_lyrics_service_failure(self, urlopen):
         urlopen.side_effect = URLError('down')
@@ -208,3 +231,32 @@ class SearchApiTests(SimpleTestCase):
         self.assertEqual(self.search('lyrics', ' ').status_code, 400)
         self.assertEqual(self.client.get('/api/search/lyrics/', {'q': 'x'}).status_code, 403)
         urlopen.assert_not_called()
+
+
+class RomanizeTests(SimpleTestCase):
+    def test_lyrics(self):
+        for original, expected in (
+            ('मेरी हर मनमानी बस तुम तक', 'Meri har manmaani bas tum tak'),
+            ('आँखों में तुम को भरूँ', 'Aankhon mein tum ko bharoon'),
+            ('तू या मैं, दिल की धड़कन का', 'Tu ya main, dil ki dhadkan ka'),
+            ('हम रहना समझना नहीं', 'Hum rehna samajhna nahin'),
+            ('अच्छा भाई, गए थे', 'Accha bhai, gaye the'),
+            ('इश्क़ की तरफ फिर फ़िक्र', 'Ishq ki taraf phir fikr'),
+            ('ਚੰਨਾ ਅੱਖਾਂ', 'Channa akkhaan'),
+            ('(हो) yeah।\nबातें', '(Ho) yeah.\nBaatein'),
+        ):
+            with self.subTest(original=original):
+                self.assertEqual(romanize(original), expected)
+
+    def test_other_text_is_unchanged(self):
+        for text in ("wise men say\nonly fools", 'Beyoncé', '보고 싶다', '', "don't"):
+            with self.subTest(text=text):
+                self.assertEqual(romanize(text), text)
+                self.assertEqual(romanize_name(text), text)
+
+    def test_names_are_capitalised(self):
+        self.assertEqual(romanize_name('अरिजीत सिंह'), 'Arijeet Sinh')
+
+    def test_uses_latin_script(self):
+        self.assertTrue(uses_latin_script('Bogo shipda'))
+        self.assertFalse(uses_latin_script('보고 싶다 yeah'))

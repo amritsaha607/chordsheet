@@ -298,6 +298,8 @@
     playerVisible: true,
     finderRequest: 0,
     autofilledLyrics: '',
+    englishLyrics: true,
+    finderLyrics: [],
     pickedLyrics: null,
     finderVideos: [],
     suggestedVideoUrl: '',
@@ -362,6 +364,7 @@
     finderQuery: document.getElementById('finder-query'),
     btnFinderSearch: document.getElementById('btn-finder-search'),
     finderResults: document.getElementById('finder-results'),
+    btnEnglishLyrics: document.getElementById('btn-english-lyrics'),
     finderLyrics: document.getElementById('finder-lyrics'),
     finderVideos: document.getElementById('finder-videos'),
     finderMatchStatus: document.getElementById('finder-match-status'),
@@ -844,6 +847,7 @@
 
   function clearFinderPicks() {
     state.pickedLyrics = null;
+    state.finderLyrics = [];
     state.finderVideos = [];
     dom.finderMatchStatus.textContent = '';
   }
@@ -905,6 +909,56 @@
     return seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '';
   }
 
+  // The title, artist and lyrics to show for a result, depending on the English letters toggle
+  function lyricsVersion(result) {
+    return !state.englishLyrics && result.original ? result.original : result;
+  }
+
+  function renderFinderLyrics() {
+    dom.finderLyrics.replaceChildren(...state.finderLyrics.map((result) => {
+      const version = lyricsVersion(result);
+      return createFinderItem({
+        title: version.title,
+        meta: [version.artist, formatDuration(result.duration)].filter(Boolean).join(' · '),
+        badge: version.romanized ? 'Converted to English letters' : '',
+        preview: version.lyrics.split('\n', 1)[0],
+        selected: result === state.pickedLyrics,
+        onPick: () => pickLyrics(result),
+      });
+    }));
+  }
+
+  function fillLyrics(version) {
+    dom.inputContent.value = version.lyrics;
+    state.autofilledLyrics = dom.inputContent.value;
+    const spellingNote = version.romanized ? ' Some spellings may need a fix.' : '';
+    dom.contentHint.textContent = `Lyrics added.${spellingNote} To add chords, use Find Chords, then paste the chord sheet here to replace them.`;
+  }
+
+  function toggleEnglishLyrics() {
+    const picked = state.pickedLyrics;
+    const before = picked && lyricsVersion(picked);
+    state.englishLyrics = !state.englishLyrics;
+    dom.btnEnglishLyrics.setAttribute('aria-pressed', String(state.englishLyrics));
+    if (state.finderLyrics.length === 0) return;
+
+    const scrollTop = dom.finderLyrics.scrollTop;
+    renderFinderLyrics();
+    dom.finderLyrics.scrollTop = scrollTop;
+
+    // Switch what was filled in too, except for anything the user has since changed
+    const after = picked && lyricsVersion(picked);
+    if (before === after) return;
+    for (const [input, key] of [[dom.inputTitle, 'title'], [dom.inputArtist, 'artist']]) {
+      if (input.value === before[key].slice(0, 200)) input.value = after[key].slice(0, 200);
+    }
+    if (dom.inputContent.value === state.autofilledLyrics) {
+      fillLyrics(after);
+    } else {
+      dom.contentHint.textContent = 'Your edited lyrics were kept. Pick the result again to replace them.';
+    }
+  }
+
   function pickLyrics(result) {
     const current = dom.inputContent.value;
     if (
@@ -914,11 +968,10 @@
     ) {
       return false;
     }
-    dom.inputTitle.value = result.title.slice(0, 200);
-    dom.inputArtist.value = result.artist.slice(0, 200);
-    dom.inputContent.value = result.lyrics;
-    state.autofilledLyrics = dom.inputContent.value;
-    dom.contentHint.textContent = 'Lyrics added. To add chords, use Find Chords, then paste the chord sheet here to replace them.';
+    const version = lyricsVersion(result);
+    dom.inputTitle.value = version.title.slice(0, 200);
+    dom.inputArtist.value = version.artist.slice(0, 200);
+    fillLyrics(version);
     state.pickedLyrics = result;
     suggestVideo();
     return true;
@@ -1105,12 +1158,8 @@
           showFinderMessage(dom.finderLyrics, 'No lyrics found. Try adding the artist or another spelling.');
           return;
         }
-        dom.finderLyrics.replaceChildren(...results.map((result) => createFinderItem({
-          title: result.title,
-          meta: [result.artist, formatDuration(result.duration)].filter(Boolean).join(' · '),
-          preview: result.lyrics.split('\n', 1)[0],
-          onPick: () => pickLyrics(result),
-        })));
+        state.finderLyrics = results;
+        renderFinderLyrics();
       }),
       load('videos', dom.finderVideos, ({ configured, results }) => {
         if (!configured) {
@@ -1309,6 +1358,7 @@
       if (!e.isComposing) runFinder();
     }
   });
+  dom.btnEnglishLyrics.addEventListener('click', toggleEnglishLyrics);
   dom.btnFindChords.addEventListener('click', openChordSearch);
   dom.inputContent.addEventListener('paste', handleContentPaste);
 

@@ -6,6 +6,7 @@ A Django web app for storing and viewing song lyrics with chords. Songs are save
 
 - Add, edit, delete and search songs
 - Find a song by name to fill in its lyrics and best-matching YouTube video
+- Hindi and Punjabi lyrics from search are shown in English letters, with a toggle for the original script
 - Paste chord sheets from the web, tidied automatically
 - Transpose chords, with a choice of sharps or flats
 - Simplify complex chords to basic major or minor

@@ -7,6 +7,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from .romanize import romanize, romanize_name, uses_latin_script
+
 LRCLIB_URL = 'https://lrclib.net/api/search'
 YOUTUBE_URL = 'https://www.googleapis.com/youtube/v3/search'
 YOUTUBE_DETAILS_URL = 'https://www.googleapis.com/youtube/v3/videos'
@@ -25,6 +27,36 @@ def _get_json(url, params, headers):
         return json.loads(response.read().decode('utf-8'))
 
 
+def _is_same_recording(a, b):
+    def core_title(song):
+        return re.sub(r'\W', '', re.sub(r'[(\[].*?[)\]]', '', song['title'])).lower()
+
+    return (
+        bool(a['duration'] and b['duration'])
+        and abs(a['duration'] - b['duration']) <= 3
+        and core_title(a) == core_title(b)
+    )
+
+
+def _prefer_english_letters(songs):
+    """Swap converted lyrics for a human-written version of the same recording if there is one.
+
+    The human-written version takes over the original text, so both can still be shown.
+    """
+    written = [song for song in songs if not song['romanized'] and uses_latin_script(song['lyrics'])]
+    preferred = []
+    for song in songs:
+        if song['romanized']:
+            match = next((other for other in written if _is_same_recording(song, other)), None)
+            if match:
+                match['original'] = match['original'] or song['original']
+                song = match
+        if song not in preferred:
+            preferred.append(song)
+    # Scripts that can't be converted go last
+    return sorted(preferred, key=lambda song: not uses_latin_script(song['lyrics']))
+
+
 def search_lyrics(query):
     try:
         results = _get_json(LRCLIB_URL, {'q': query}, {'User-Agent': 'ChordSheet/1.0'})
@@ -34,21 +66,27 @@ def search_lyrics(query):
     songs = []
     seen = set()
     for item in results:
-        lyrics = (item.get('plainLyrics') or '').strip()
+        original = {
+            'title': item.get('trackName') or '',
+            'artist': item.get('artistName') or '',
+            'lyrics': (item.get('plainLyrics') or '').strip(),
+        }
+        lyrics = romanize(original['lyrics'])
+        romanized = lyrics != original['lyrics']
         # The same lyrics are often listed once per album or release
         key = ' '.join(lyrics.lower().split())
         if not lyrics or key in seen:
             continue
         seen.add(key)
         songs.append({
-            'title': item.get('trackName') or '',
-            'artist': item.get('artistName') or '',
+            'title': romanize_name(original['title']),
+            'artist': romanize_name(original['artist']),
             'duration': int(item.get('duration') or 0),
             'lyrics': lyrics,
+            'romanized': romanized,
+            'original': original if romanized else None,
         })
-        if len(songs) == MAX_LYRICS:
-            break
-    return songs
+    return _prefer_english_letters(songs)[:MAX_LYRICS]
 
 
 def _youtube_error_message(error):

@@ -1035,8 +1035,23 @@ a:focus-visible {
   gap: 14px;
 }
 
+.finder-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  margin-bottom: 6px;
+}
+
+.finder-toggle {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 0.76rem;
+}
+
 .finder-heading {
-  margin: 0 0 6px;
+  margin: 0;
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-secondary);
