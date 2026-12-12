@@ -3,6 +3,8 @@ from . import views
 
 urlpatterns = [
     path('', views.index, name='index'),
+    path('api/search/lyrics/', views.lyrics_search, name='lyrics_search'),
+    path('api/search/videos/', views.video_search, name='video_search'),
     path('api/songs/', views.songs_collection, name='songs_collection'),
     path('api/songs/<int:song_id>/', views.song_detail, name='song_detail'),
 ]

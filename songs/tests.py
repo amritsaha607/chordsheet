@@ -1,6 +1,9 @@
+import io
 import json
+from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
-from django.test import Client, SimpleTestCase, TestCase
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from .models import Song
 from .youtube import extract_video_id
 
@@ -127,3 +130,65 @@ class ExtractVideoIdTests(SimpleTestCase):
         ):
             with self.subTest(url=url):
                 self.assertIsNone(extract_video_id(url))
+
+
+@patch('songs.search.urlopen')
+class SearchApiTests(SimpleTestCase):
+    ajax_headers = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'}
+
+    def search(self, kind, query='tum tak'):
+        return self.client.get(f'/api/search/{kind}/', {'q': query}, **self.ajax_headers)
+
+    def respond(self, urlopen, payload):
+        urlopen.return_value = io.BytesIO(json.dumps(payload).encode())
+
+    def test_lyrics_skips_duplicates_and_instrumentals(self, urlopen):
+        self.respond(urlopen, [
+            {'trackName': 'Tum Tak', 'artistName': 'Javed Ali', 'duration': 306.0, 'plainLyrics': 'one\ntwo'},
+            {'trackName': 'Tum Tak', 'artistName': 'A.R. Rahman', 'duration': 304.0, 'plainLyrics': 'One\n\ntwo '},
+            {'trackName': 'Tum Tak', 'artistName': 'Karaoke', 'duration': None, 'plainLyrics': None},
+        ])
+        resp = self.search('lyrics')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()['results'], [
+            {'title': 'Tum Tak', 'artist': 'Javed Ali', 'duration': 306, 'lyrics': 'one\ntwo'},
+        ])
+
+    def test_lyrics_service_failure(self, urlopen):
+        urlopen.side_effect = URLError('down')
+        resp = self.search('lyrics')
+        self.assertEqual(resp.status_code, 502)
+        self.assertIn('unavailable', resp.json()['error'])
+
+    @override_settings(YOUTUBE_API_KEY='')
+    def test_videos_without_key(self, urlopen):
+        self.assertEqual(self.search('videos').json(), {'configured': False, 'results': []})
+        urlopen.assert_not_called()
+
+    @override_settings(YOUTUBE_API_KEY='secret')
+    def test_videos_with_key(self, urlopen):
+        self.respond(urlopen, {'items': [{
+            'id': {'videoId': 'dQw4w9WgXcQ'},
+            'snippet': {
+                'title': 'Can&#39;t Help', 'channelTitle': 'A &amp; B',
+                'thumbnails': {'default': {'url': 'https://i.ytimg.com/x.jpg'}},
+            },
+        }]})
+        self.assertEqual(self.search('videos').json()['results'], [{
+            'id': 'dQw4w9WgXcQ', 'title': "Can't Help", 'channel': 'A & B',
+            'thumbnail': 'https://i.ytimg.com/x.jpg',
+        }])
+        self.assertNotIn('secret', urlopen.call_args[0][0].full_url)
+
+    @override_settings(YOUTUBE_API_KEY='secret')
+    def test_videos_quota_exceeded(self, urlopen):
+        body = io.BytesIO(json.dumps({'error': {'errors': [{'reason': 'quotaExceeded'}]}}).encode())
+        urlopen.side_effect = HTTPError('url', 403, 'Forbidden', {}, body)
+        resp = self.search('videos')
+        self.assertEqual(resp.status_code, 502)
+        self.assertIn('limit', resp.json()['error'])
+
+    def test_rejects_blank_query_and_missing_header(self, urlopen):
+        self.assertEqual(self.search('lyrics', ' ').status_code, 400)
+        self.assertEqual(self.client.get('/api/search/lyrics/', {'q': 'x'}).status_code, 403)
+        urlopen.assert_not_called()

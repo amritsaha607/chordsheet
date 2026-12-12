@@ -1010,6 +1010,121 @@ a:focus-visible {
   border-color: var(--accent);
 }
 
+/* Song Finder */
+.song-finder {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.finder-search {
+  display: flex;
+  gap: 8px;
+}
+
+.finder-search input {
+  flex: 1;
+  min-width: 0;
+}
+
+.finder-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.finder-heading {
+  margin: 0 0 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.finder-list {
+  max-height: 232px;
+  overflow-y: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-canvas);
+}
+
+.finder-message {
+  margin: 0;
+  padding: 12px;
+  font-size: 0.825rem;
+  color: var(--text-secondary);
+}
+
+.finder-message a {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.finder-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.finder-item:last-child {
+  border-bottom: 0;
+}
+
+.finder-item:hover {
+  background-color: var(--bg-hover);
+}
+
+.finder-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.finder-item[aria-pressed="true"] {
+  background-color: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.finder-item img {
+  width: 64px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.finder-item-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.finder-item-title,
+.finder-item-meta {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.finder-item-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.finder-item-meta {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
 .form-error {
   padding: 10px 14px;
   border-radius: var(--radius-md);
@@ -1109,8 +1224,13 @@ a:focus-visible {
     width: 100%;
   }
 
-  .form-row {
-    grid-template-columns: 1fr;
+  .form-row,
+  .finder-results {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .finder-list {
+    max-height: 180px;
   }
 
   .label-row {

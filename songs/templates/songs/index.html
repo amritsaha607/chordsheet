@@ -171,6 +171,29 @@
       <form id="song-form" class="modal-body" novalidate>
         <div id="form-error" class="form-error" role="alert" hidden></div>
 
+        <section class="song-finder" aria-label="Find a song">
+          <div class="form-field">
+            <div class="label-row">
+              <label for="finder-query">Find a Song</label>
+              <span class="field-hint">Pick lyrics and a video to fill in the form</span>
+            </div>
+            <div class="finder-search">
+              <input id="finder-query" type="search" maxlength="200" placeholder="Song name, plus artist if you know it" autocomplete="off">
+              <button id="btn-finder-search" type="button" class="btn btn-secondary">Search</button>
+            </div>
+          </div>
+          <div id="finder-results" class="finder-results" hidden>
+            <div class="finder-column">
+              <h3 class="finder-heading">Lyrics</h3>
+              <div id="finder-lyrics" class="finder-list" aria-live="polite"></div>
+            </div>
+            <div class="finder-column">
+              <h3 class="finder-heading">YouTube</h3>
+              <div id="finder-videos" class="finder-list" aria-live="polite"></div>
+            </div>
+          </div>
+        </section>
+
         <div class="form-row">
           <div class="form-field">
             <label for="input-title">Song Title <span class="required-mark">*</span></label>
@@ -193,8 +216,9 @@
         <div class="form-field">
           <div class="label-row">
             <label for="input-content">Lyrics &amp; Chords <span class="required-mark">*</span></label>
-            <span class="field-hint">Place chords on the line directly above lyrics</span>
+            <button id="btn-find-chords" type="button" class="btn btn-secondary btn-xs" title="Search the web for this song's chords in a new tab">Find Chords ↗</button>
           </div>
+          <span id="content-hint" class="field-hint" role="status"></span>
           <textarea id="input-content" name="content" rows="15" required spellcheck="false" placeholder="[Intro]&#10;&#10;C  G  C  C/G&#10;&#10;[Verse 1]&#10;&#10;C    Em  Am        F     C    G&#10;Wise men say, only fools rush in&#10;    F G     Am   F          C    G    C&#10;But I can't help falling in love with you"></textarea>
         </div>
 

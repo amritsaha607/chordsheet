@@ -5,6 +5,8 @@
 A Django web app for storing and viewing song lyrics with chords. Songs are saved in a local SQLite database.
 
 - Add, edit, delete and search songs
+- Find a song by name to fill in its lyrics and YouTube video
+- Paste chord sheets from the web, tidied automatically
 - Transpose chords, with a choice of sharps or flats
 - Simplify complex chords to basic major or minor
 - Preview guitar chord diagrams and hear how chords sound
@@ -33,5 +35,7 @@ Open http://127.0.0.1:8000/. On a new database, `migrate` also adds starter song
 **Optional**
 
 - **Admin:** run `python manage.py createsuperuser`, then sign in at `/admin/`.
-- **Stay signed in across restarts:** set `DJANGO_SECRET_KEY` to a fixed value.
+- **Settings:** create a `.env` file next to `manage.py` with any of these as `NAME=value` lines, then restart the server.
+  - `YOUTUBE_API_KEY` shows YouTube results when you search for a song. In the [Google Cloud console](https://console.cloud.google.com/), create a project, enable **YouTube Data API v3**, then create an API key under **Credentials**. Lyrics search works without it.
+  - `DJANGO_SECRET_KEY` keeps you signed in to the admin across restarts. Set it to any long random value.
 - **Run tests:** `python manage.py test`

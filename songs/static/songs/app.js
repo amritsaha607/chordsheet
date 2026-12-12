@@ -296,6 +296,8 @@
     },
     savePrefTimer: null,
     playerVisible: true,
+    finderRequest: 0,
+    autofilledLyrics: '',
   };
 
   // --- DOM References ---
@@ -354,6 +356,13 @@
     btnModalSave: document.getElementById('btn-modal-save'),
     songForm: document.getElementById('song-form'),
     formError: document.getElementById('form-error'),
+    finderQuery: document.getElementById('finder-query'),
+    btnFinderSearch: document.getElementById('btn-finder-search'),
+    finderResults: document.getElementById('finder-results'),
+    finderLyrics: document.getElementById('finder-lyrics'),
+    finderVideos: document.getElementById('finder-videos'),
+    btnFindChords: document.getElementById('btn-find-chords'),
+    contentHint: document.getElementById('content-hint'),
     inputTitle: document.getElementById('input-title'),
     inputArtist: document.getElementById('input-artist'),
     inputYoutube: document.getElementById('input-youtube'),
@@ -814,6 +823,241 @@
     updateAutoscrollButton();
   }
 
+  // --- Song Finder ---
+  const CONTENT_HINT = 'Place chords on the line directly above lyrics. Pasted chord sheets are tidied automatically.';
+
+  function resetFinder(song) {
+    state.finderRequest += 1;
+    state.autofilledLyrics = '';
+    dom.finderQuery.value = song ? [song.title, song.artist].filter(Boolean).join(' ') : '';
+    dom.finderResults.hidden = true;
+    dom.finderLyrics.replaceChildren();
+    dom.finderVideos.replaceChildren();
+    dom.contentHint.textContent = CONTENT_HINT;
+  }
+
+  function showFinderMessage(container, message, link) {
+    const p = document.createElement('p');
+    p.className = 'finder-message';
+    p.textContent = message;
+    if (link) {
+      const a = document.createElement('a');
+      a.href = link.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = link.text;
+      p.append(' ', a);
+    }
+    container.replaceChildren(p);
+  }
+
+  function createFinderItem({ title, meta, preview, thumbnail, onPick }) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'finder-item';
+    btn.setAttribute('aria-pressed', 'false');
+
+    if (thumbnail) {
+      const img = document.createElement('img');
+      img.src = thumbnail;
+      img.alt = '';
+      btn.appendChild(img);
+    }
+
+    const text = document.createElement('span');
+    text.className = 'finder-item-text';
+    for (const [className, value] of [
+      ['finder-item-title', title],
+      ['finder-item-meta', meta],
+      ['finder-item-meta', preview],
+    ]) {
+      if (!value) continue;
+      const line = document.createElement('span');
+      line.className = className;
+      line.textContent = value;
+      text.appendChild(line);
+    }
+    btn.appendChild(text);
+
+    btn.addEventListener('click', () => {
+      if (onPick() === false) return;
+      for (const item of btn.parentElement.children) {
+        item.setAttribute('aria-pressed', String(item === btn));
+      }
+    });
+    return btn;
+  }
+
+  function formatDuration(seconds) {
+    return seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '';
+  }
+
+  function pickLyrics(result) {
+    const current = dom.inputContent.value;
+    if (
+      current.trim() &&
+      current !== state.autofilledLyrics &&
+      !window.confirm('Replace the current lyrics and chords with these lyrics?')
+    ) {
+      return false;
+    }
+    dom.inputTitle.value = result.title.slice(0, 200);
+    dom.inputArtist.value = result.artist.slice(0, 200);
+    dom.inputContent.value = result.lyrics;
+    state.autofilledLyrics = dom.inputContent.value;
+    dom.contentHint.textContent = 'Lyrics added. To add chords, use Find Chords, then paste the chord sheet here to replace them.';
+    return true;
+  }
+
+  function pickVideo(video, query) {
+    dom.inputYoutube.value = `https://www.youtube.com/watch?v=${video.id}`;
+    if (!dom.inputTitle.value.trim()) {
+      dom.inputTitle.value = query;
+    }
+    return true;
+  }
+
+  async function runFinder() {
+    const query = dom.finderQuery.value.trim();
+    if (!query) {
+      dom.finderQuery.focus();
+      return;
+    }
+
+    state.finderRequest += 1;
+    const requestId = state.finderRequest;
+    const params = new URLSearchParams({ q: query });
+    const youtubeLink = {
+      href: `https://www.youtube.com/results?${new URLSearchParams({ search_query: query })}`,
+      text: 'Search on YouTube ↗',
+    };
+
+    dom.finderResults.hidden = false;
+    showFinderMessage(dom.finderLyrics, 'Searching…');
+    showFinderMessage(dom.finderVideos, 'Searching…');
+
+    // Each list loads on its own, so one service failing doesn't block the other
+    const load = async (kind, container, render, link) => {
+      try {
+        const data = await apiRequest(`/api/search/${kind}/?${params}`, 'GET');
+        if (requestId === state.finderRequest) render(data);
+      } catch (err) {
+        if (requestId === state.finderRequest) {
+          showFinderMessage(container, err.message || 'Search failed.', link);
+        }
+      }
+    };
+
+    await Promise.all([
+      load('lyrics', dom.finderLyrics, ({ results }) => {
+        if (results.length === 0) {
+          showFinderMessage(dom.finderLyrics, 'No lyrics found. Try adding the artist or another spelling.');
+          return;
+        }
+        dom.finderLyrics.replaceChildren(...results.map((result) => createFinderItem({
+          title: result.title,
+          meta: [result.artist, formatDuration(result.duration)].filter(Boolean).join(' · '),
+          preview: result.lyrics.split('\n', 1)[0],
+          onPick: () => pickLyrics(result),
+        })));
+      }),
+      load('videos', dom.finderVideos, ({ configured, results }) => {
+        if (!configured) {
+          showFinderMessage(
+            dom.finderVideos,
+            'Video results need a YouTube API key (see the README). You can also find a video yourself and paste its link below.',
+            youtubeLink,
+          );
+          return;
+        }
+        if (results.length === 0) {
+          showFinderMessage(dom.finderVideos, 'No videos found.', youtubeLink);
+          return;
+        }
+        dom.finderVideos.replaceChildren(...results.map((video) => createFinderItem({
+          title: video.title,
+          meta: video.channel,
+          thumbnail: video.thumbnail,
+          onPick: () => pickVideo(video, query),
+        })));
+      }, youtubeLink),
+    ]);
+  }
+
+  // --- Chord Sheet Paste ---
+  const SECTION_HEADER_RE = /^(?:intro|verse|pre[- ]?chorus|chorus|bridge|outro|interlude|instrumental|solo|refrain|hook|coda|mukhda|antara)(?:\s+\d+)?\s*:?$/i;
+
+  function expandTabs(line) {
+    let out = '';
+    for (const char of line) {
+      out += char === '\t' ? ' '.repeat(8 - (out.length % 8)) : char;
+    }
+    return out;
+  }
+
+  function tidyChordSheet(text) {
+    let lines = text
+      .replace(/\r\n?/g, '\n')
+      .replace(/[​﻿]/g, '')
+      .replace(/[  -  ]/g, ' ')
+      .replace(/\[\/?(?:tab|ch)\]/gi, '')
+      .split('\n')
+      .map((line) => expandTabs(line).trimEnd());
+
+    // Some sites copy with a blank line after every line, separating chords from lyrics
+    const textLines = lines.filter(Boolean).length;
+    const doubleSpaced = textLines >= 6 && lines.every((line, i) => !line || !lines[i + 1]);
+    if (doubleSpaced) {
+      lines = lines.filter((line, i) => line || i === 0 || !lines[i - 1]);
+    }
+
+    return lines
+      .map((line) => {
+        const trimmed = line.trim();
+        return SECTION_HEADER_RE.test(trimmed) ? `[${trimmed.replace(/\s*:$/, '')}]` : line;
+      })
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/^\n+/, '')
+      .trimEnd();
+  }
+
+  function looksLikeChordSheet(text) {
+    const lines = text.split('\n');
+    if (lines.length < 3) return false;
+    const inlineChords = (text.match(/\[([^\]\n]+)\]/g) || [])
+      .filter((token) => parseChordToken(token.slice(1, -1)));
+    return lines.filter(isChordLine).length >= 2 || inlineChords.length >= 2;
+  }
+
+  function handleContentPaste(e) {
+    const pasted = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+    const tidied = tidyChordSheet(pasted);
+    if (!looksLikeChordSheet(tidied)) return; // Leave ordinary pastes to the browser
+
+    e.preventDefault();
+    const replacesLyrics = Boolean(state.autofilledLyrics) && dom.inputContent.value === state.autofilledLyrics;
+    if (replacesLyrics) dom.inputContent.select();
+    // execCommand keeps the paste undoable, unlike setting the value directly
+    if (!document.execCommand('insertText', false, tidied)) {
+      dom.inputContent.setRangeText(tidied, dom.inputContent.selectionStart, dom.inputContent.selectionEnd, 'end');
+    }
+    dom.contentHint.textContent = replacesLyrics
+      ? 'Chord sheet pasted in place of the lyrics, and tidied. Undo to go back.'
+      : 'Chord sheet pasted and tidied.';
+  }
+
+  function openChordSearch() {
+    const title = dom.inputTitle.value.trim() || dom.finderQuery.value.trim();
+    if (!title) {
+      dom.contentHint.textContent = 'Enter a song title first.';
+      dom.inputTitle.focus();
+      return;
+    }
+    const query = [title, dom.inputArtist.value.trim(), 'chords'].filter(Boolean).join(' ');
+    window.open(`https://www.google.com/search?${new URLSearchParams({ q: query })}`, '_blank', 'noopener,noreferrer');
+  }
+
   // --- Modals ---
   function openSongModal(songToEdit = null) {
     stopAutoscroll();
@@ -830,13 +1074,16 @@
       : '';
     dom.inputContent.value = songToEdit ? songToEdit.content : '';
 
+    resetFinder(songToEdit);
+
     dom.songModal.hidden = false;
-    dom.inputTitle.focus();
+    (songToEdit ? dom.inputTitle : dom.finderQuery).focus();
   }
 
   function closeSongModal() {
     dom.songModal.hidden = true;
     state.editingSongId = null;
+    state.finderRequest += 1; // Ignore any search still in flight
   }
 
   function openDeleteModal(song) {
@@ -906,6 +1153,16 @@
   dom.deleteModal.addEventListener('click', (e) => {
     if (e.target === dom.deleteModal) closeDeleteModal();
   });
+
+  dom.btnFinderSearch.addEventListener('click', runFinder);
+  dom.finderQuery.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault(); // Search instead of submitting the song form
+      if (!e.isComposing) runFinder();
+    }
+  });
+  dom.btnFindChords.addEventListener('click', openChordSearch);
+  dom.inputContent.addEventListener('paste', handleContentPaste);
 
   dom.songForm.addEventListener('submit', async (e) => {
     e.preventDefault();

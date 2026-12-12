@@ -1,12 +1,14 @@
 import json
 from urllib.parse import urlparse
 
+from django.conf import settings
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from .models import Song
+from .search import SearchError, search_lyrics, search_videos
 from .youtube import extract_video_id
 
 INVALID_YOUTUBE_LINK = 'Please enter a valid link to a YouTube or YouTube Music video.'
@@ -165,3 +167,31 @@ def song_detail(request, song_id):
 
     song.save()
     return JsonResponse({'song': song.to_dict()})
+
+
+def _search_response(request, search):
+    # Only the app's own page may trigger lookups, since they use up API quota
+    if not _is_valid_ajax_origin(request):
+        return JsonResponse({'error': 'Invalid request origin or header.'}, status=403)
+    query = request.GET.get('q', '').strip()[:200]
+    if not query:
+        return JsonResponse({'error': 'Enter a song name to search.'}, status=400)
+    try:
+        return JsonResponse(search(query))
+    except SearchError as exc:
+        return JsonResponse({'error': str(exc)}, status=502)
+
+
+@require_http_methods(['GET'])
+def lyrics_search(request):
+    return _search_response(request, lambda query: {'results': search_lyrics(query)})
+
+
+@require_http_methods(['GET'])
+def video_search(request):
+    api_key = settings.YOUTUBE_API_KEY
+    if not api_key:
+        return _search_response(request, lambda query: {'configured': False, 'results': []})
+    return _search_response(
+        request, lambda query: {'configured': True, 'results': search_videos(query, api_key)},
+    )
