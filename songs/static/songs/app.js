@@ -275,10 +275,20 @@
     songs = [];
   }
 
+  const SONGS_PER_PAGE = 10;
+
+  // The selected song, page and filter live in the URL (?song=<id>&page=<n>&q=<text>) so they survive a refresh
+  function songIdFromUrl(songList) {
+    const id = Number(new URLSearchParams(window.location.search).get('song'));
+    if (songList.some((s) => s.id === id)) return id;
+    return songList.length > 0 ? songList[0].id : null;
+  }
+
   const state = {
     songs,
-    activeSongId: songs.length > 0 ? songs[0].id : null,
+    activeSongId: songIdFromUrl(songs),
     searchQuery: '',
+    page: 1,
     editingSongId: null,
     deletingSongId: null,
     autoscroll: {
@@ -288,17 +298,31 @@
       accumulator: 0,
     },
     savePrefTimer: null,
+    playerVisible: true,
+    finderRequest: 0,
+    autofilledLyrics: '',
+    englishLyrics: true,
+    finderLyrics: [],
+    pickedLyrics: null,
+    finderVideos: [],
+    suggestedVideoUrl: '',
   };
 
   // --- DOM References ---
   const dom = {
     sidebar: document.getElementById('sidebar'),
     sidebarBackdrop: document.getElementById('sidebar-backdrop'),
+    btnSidebarSearch: document.getElementById('btn-sidebar-search'),
+    btnSidebarCollapse: document.getElementById('btn-sidebar-collapse'),
     btnMobileMenu: document.getElementById('btn-mobile-menu'),
     btnAddSong: document.getElementById('btn-add-song'),
     btnEmptyAdd: document.getElementById('btn-empty-add'),
     songSearch: document.getElementById('song-search'),
     songCountLabel: document.getElementById('song-count-label'),
+    songPager: document.getElementById('song-pager'),
+    btnPagePrev: document.getElementById('btn-page-prev'),
+    btnPageNext: document.getElementById('btn-page-next'),
+    pageLabel: document.getElementById('page-label'),
     songList: document.getElementById('song-list'),
 
     activeSongTitle: document.getElementById('active-song-title'),
@@ -326,6 +350,13 @@
     speedValue: document.getElementById('speed-value'),
     btnScrollTop: document.getElementById('btn-scroll-top'),
 
+    playerControls: document.getElementById('player-controls'),
+    btnPlayerToggle: document.getElementById('btn-player-toggle'),
+    videoPlayer: document.getElementById('video-player'),
+    videoPlayerTitle: document.getElementById('video-player-title'),
+    btnPlayerMinimize: document.getElementById('btn-player-minimize'),
+    videoFrame: document.getElementById('video-frame'),
+
     sheetViewport: document.getElementById('sheet-viewport'),
     emptyState: document.getElementById('empty-state'),
     songSheet: document.getElementById('song-sheet'),
@@ -339,8 +370,18 @@
     btnModalSave: document.getElementById('btn-modal-save'),
     songForm: document.getElementById('song-form'),
     formError: document.getElementById('form-error'),
+    finderQuery: document.getElementById('finder-query'),
+    btnFinderSearch: document.getElementById('btn-finder-search'),
+    finderResults: document.getElementById('finder-results'),
+    btnEnglishLyrics: document.getElementById('btn-english-lyrics'),
+    finderLyrics: document.getElementById('finder-lyrics'),
+    finderVideos: document.getElementById('finder-videos'),
+    finderMatchStatus: document.getElementById('finder-match-status'),
+    btnFindChords: document.getElementById('btn-find-chords'),
+    contentHint: document.getElementById('content-hint'),
     inputTitle: document.getElementById('input-title'),
     inputArtist: document.getElementById('input-artist'),
+    inputYoutube: document.getElementById('input-youtube'),
     inputContent: document.getElementById('input-content'),
 
     deleteModal: document.getElementById('delete-modal'),
@@ -443,15 +484,76 @@
     dom.sidebarBackdrop.classList.add('open');
   }
 
-  function renderSidebar() {
+  // On wide screens the sidebar collapses to a strip; on small ones it's a drawer
+  function isSidebarCollapsed() {
+    return document.documentElement.dataset.sidebar === 'collapsed';
+  }
+
+  function updateSidebarButton() {
+    const collapsed = isSidebarCollapsed();
+    const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+    dom.btnSidebarCollapse.setAttribute('aria-expanded', String(!collapsed));
+    dom.btnSidebarCollapse.setAttribute('aria-label', label);
+    dom.btnSidebarCollapse.title = label;
+  }
+
+  function setSidebarCollapsed(collapsed) {
+    if (collapsed) {
+      document.documentElement.dataset.sidebar = 'collapsed';
+    } else {
+      delete document.documentElement.dataset.sidebar;
+    }
+    try {
+      localStorage.setItem('chordsheet-sidebar', collapsed ? 'collapsed' : 'expanded');
+    } catch {
+      // Ignore storage access restrictions
+    }
+    updateSidebarButton();
+  }
+
+  function getFilteredSongs() {
     const query = state.searchQuery.trim().toLowerCase();
-    const filtered = state.songs.filter((song) => {
+    return state.songs.filter((song) => {
       if (!query) return true;
       return (
         song.title.toLowerCase().includes(query) ||
         (song.artist && song.artist.toLowerCase().includes(query))
       );
     });
+  }
+
+  function countPages() {
+    return Math.max(1, Math.ceil(getFilteredSongs().length / SONGS_PER_PAGE));
+  }
+
+  function showActiveSongPage() {
+    const index = getFilteredSongs().findIndex((song) => song.id === state.activeSongId);
+    state.page = Math.floor(Math.max(index, 0) / SONGS_PER_PAGE) + 1;
+  }
+
+  function goToPage(page) {
+    state.page = page;
+    renderSidebar();
+    syncUrl('pushState');
+    dom.songList.scrollTop = 0;
+    // Keep keyboard focus in the pager when the clicked button becomes disabled
+    if (dom.btnPageNext.disabled) dom.btnPagePrev.focus();
+    if (dom.btnPagePrev.disabled) dom.btnPageNext.focus();
+  }
+
+  function renderPager() {
+    const pages = countPages();
+    state.page = Math.min(Math.max(state.page, 1), pages);
+    dom.songPager.hidden = pages === 1;
+    dom.pageLabel.textContent = `Page ${state.page} of ${pages}`;
+    dom.btnPagePrev.disabled = state.page === 1;
+    dom.btnPageNext.disabled = state.page === pages;
+  }
+
+  function renderSidebar() {
+    const query = state.searchQuery.trim();
+    const filtered = getFilteredSongs();
+    renderPager();
 
     const total = state.songs.length;
     dom.songCountLabel.textContent =
@@ -472,7 +574,8 @@
       return;
     }
 
-    for (const song of filtered) {
+    const start = (state.page - 1) * SONGS_PER_PAGE;
+    for (const song of filtered.slice(start, start + SONGS_PER_PAGE)) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'song-item' + (song.id === state.activeSongId ? ' active' : '');
@@ -504,6 +607,7 @@
           stopAutoscroll();
           state.activeSongId = song.id;
           dom.sheetViewport.scrollTop = 0;
+          syncUrl('pushState');
           renderAll();
         }
         closeMobileSidebar();
@@ -669,11 +773,86 @@
     }
   }
 
+  // --- Video Player ---
+  // Minimizing only clips the iframe, so playback continues
+  function setPlayerMinimized(minimized) {
+    const label = minimized ? 'Expand player' : 'Minimize player';
+    dom.videoPlayer.classList.toggle('minimized', minimized);
+    dom.btnPlayerMinimize.setAttribute('aria-expanded', String(!minimized));
+    dom.btnPlayerMinimize.setAttribute('aria-label', label);
+    dom.btnPlayerMinimize.title = label;
+  }
+
+  function renderPlayer(song) {
+    const videoId = song ? song.youtube_id : '';
+    dom.playerControls.hidden = !videoId;
+    dom.btnPlayerToggle.setAttribute('aria-pressed', String(state.playerVisible));
+
+    const nextId = state.playerVisible ? videoId : '';
+    dom.videoPlayer.hidden = !nextId;
+    dom.videoPlayerTitle.textContent = song ? song.title : '';
+
+    // Keep the existing iframe when the video is unchanged so playback isn't interrupted
+    if ((dom.videoPlayer.dataset.videoId || '') === nextId) return;
+    dom.videoPlayer.dataset.videoId = nextId;
+    setPlayerMinimized(false);
+
+    if (!nextId) {
+      dom.videoFrame.replaceChildren();
+      return;
+    }
+
+    const iframe = document.createElement('iframe');
+    iframe.title = `YouTube video: ${song.title}`;
+    iframe.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+    // YouTube rejects embeds without a referrer, which Django's default policy strips
+    iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+    iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(nextId)}?playsinline=1`;
+    dom.videoFrame.replaceChildren(iframe);
+  }
+
+  function syncUrl(method = 'replaceState') {
+    const url = new URL(window.location.href);
+    if (state.activeSongId === null) {
+      url.searchParams.delete('song');
+    } else {
+      url.searchParams.set('song', state.activeSongId);
+    }
+    if (countPages() > 1) {
+      url.searchParams.set('page', state.page);
+    } else {
+      url.searchParams.delete('page');
+    }
+    const query = state.searchQuery.trim();
+    if (query) {
+      url.searchParams.set('q', query);
+    } else {
+      url.searchParams.delete('q');
+    }
+    if (url.href !== window.location.href) {
+      window.history[method](null, '', url);
+    }
+  }
+
+  function readListFromUrl() {
+    const params = new URLSearchParams(window.location.search);
+    state.searchQuery = params.get('q') || '';
+    dom.songSearch.value = state.searchQuery;
+    const page = Number(params.get('page'));
+    if (Number.isInteger(page) && page > 0) {
+      state.page = page;
+    } else {
+      showActiveSongPage();
+    }
+  }
+
   function renderAll() {
     const song = getActiveSong();
-    renderSidebar();
+    renderSidebar(); // Also corrects an out-of-range page before it goes in the URL
+    syncUrl();
     renderToolbar(song);
     renderSheet(song);
+    renderPlayer(song);
   }
 
   // --- Autoscroll Engine ---
@@ -745,6 +924,431 @@
     updateAutoscrollButton();
   }
 
+  // --- Song Finder ---
+  const CONTENT_HINT = 'Place chords on the line directly above lyrics. Pasted chord sheets are tidied automatically.';
+
+  function resetFinder(song) {
+    state.finderRequest += 1;
+    state.autofilledLyrics = '';
+    state.suggestedVideoUrl = '';
+    clearFinderPicks();
+    dom.finderQuery.value = song ? [song.title, song.artist].filter(Boolean).join(' ') : '';
+    dom.finderResults.hidden = true;
+    dom.finderLyrics.replaceChildren();
+    dom.finderVideos.replaceChildren();
+    dom.contentHint.textContent = CONTENT_HINT;
+  }
+
+  function clearFinderPicks() {
+    state.pickedLyrics = null;
+    state.finderLyrics = [];
+    state.finderVideos = [];
+    dom.finderMatchStatus.textContent = '';
+  }
+
+  function showFinderMessage(container, message, link) {
+    const p = document.createElement('p');
+    p.className = 'finder-message';
+    p.textContent = message;
+    if (link) {
+      const a = document.createElement('a');
+      a.href = link.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = link.text;
+      p.append(' ', a);
+    }
+    container.replaceChildren(p);
+  }
+
+  function createFinderItem({ title, meta, preview, thumbnail, badge, selected, onPick }) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'finder-item';
+    btn.setAttribute('aria-pressed', String(Boolean(selected)));
+
+    if (thumbnail) {
+      const img = document.createElement('img');
+      img.src = thumbnail;
+      img.alt = '';
+      btn.appendChild(img);
+    }
+
+    const text = document.createElement('span');
+    text.className = 'finder-item-text';
+    for (const [className, value] of [
+      ['finder-item-badge', badge],
+      ['finder-item-title', title],
+      ['finder-item-meta', meta],
+      ['finder-item-meta', preview],
+    ]) {
+      if (!value) continue;
+      const line = document.createElement('span');
+      line.className = className;
+      line.textContent = value;
+      text.appendChild(line);
+    }
+    btn.appendChild(text);
+
+    btn.addEventListener('click', () => {
+      if (onPick() === false) return;
+      for (const item of btn.parentElement.children) {
+        item.setAttribute('aria-pressed', String(item === btn));
+      }
+    });
+    return btn;
+  }
+
+  function formatDuration(seconds) {
+    return seconds ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '';
+  }
+
+  // The title, artist and lyrics to show for a result, depending on the English letters toggle
+  function lyricsVersion(result) {
+    return !state.englishLyrics && result.original ? result.original : result;
+  }
+
+  function renderFinderLyrics() {
+    dom.finderLyrics.replaceChildren(...state.finderLyrics.map((result) => {
+      const version = lyricsVersion(result);
+      return createFinderItem({
+        title: version.title,
+        meta: [version.artist, formatDuration(result.duration)].filter(Boolean).join(' · '),
+        badge: version.romanized ? 'Converted to English letters' : '',
+        preview: version.lyrics.split('\n', 1)[0],
+        selected: result === state.pickedLyrics,
+        onPick: () => pickLyrics(result),
+      });
+    }));
+  }
+
+  function fillLyrics(version) {
+    dom.inputContent.value = version.lyrics;
+    state.autofilledLyrics = dom.inputContent.value;
+    const spellingNote = version.romanized ? ' Some spellings may need a fix.' : '';
+    dom.contentHint.textContent = `Lyrics added.${spellingNote} To add chords, use Find Chords, then paste the chord sheet here to replace them.`;
+  }
+
+  function toggleEnglishLyrics() {
+    const picked = state.pickedLyrics;
+    const before = picked && lyricsVersion(picked);
+    state.englishLyrics = !state.englishLyrics;
+    dom.btnEnglishLyrics.setAttribute('aria-pressed', String(state.englishLyrics));
+    if (state.finderLyrics.length === 0) return;
+
+    const scrollTop = dom.finderLyrics.scrollTop;
+    renderFinderLyrics();
+    dom.finderLyrics.scrollTop = scrollTop;
+
+    // Switch what was filled in too, except for anything the user has since changed
+    const after = picked && lyricsVersion(picked);
+    if (before === after) return;
+    for (const [input, key] of [[dom.inputTitle, 'title'], [dom.inputArtist, 'artist']]) {
+      if (input.value === before[key].slice(0, 200)) input.value = after[key].slice(0, 200);
+    }
+    if (dom.inputContent.value === state.autofilledLyrics) {
+      fillLyrics(after);
+    } else {
+      dom.contentHint.textContent = 'Your edited lyrics were kept. Pick the result again to replace them.';
+    }
+  }
+
+  function pickLyrics(result) {
+    const current = dom.inputContent.value;
+    if (
+      current.trim() &&
+      current !== state.autofilledLyrics &&
+      !window.confirm('Replace the current lyrics and chords with these lyrics?')
+    ) {
+      return false;
+    }
+    const version = lyricsVersion(result);
+    dom.inputTitle.value = version.title.slice(0, 200);
+    dom.inputArtist.value = version.artist.slice(0, 200);
+    fillLyrics(version);
+    state.pickedLyrics = result;
+    suggestVideo();
+    return true;
+  }
+
+  function videoUrl(video) {
+    return `https://www.youtube.com/watch?v=${video.id}`;
+  }
+
+  function pickVideo(video, query) {
+    dom.inputYoutube.value = videoUrl(video);
+    state.suggestedVideoUrl = ''; // The user's own choice, so later suggestions leave it alone
+    dom.finderMatchStatus.textContent = '';
+    if (!dom.inputTitle.value.trim()) {
+      dom.inputTitle.value = query;
+    }
+    return true;
+  }
+
+  // --- Best Video Match ---
+  const MIN_MATCH_SCORE = 3;
+  const SONG_UPLOAD_RE = /\b(?:official|lyrics?|lyrical|audio)\b/;
+  // Channels run by the artist or label, which are less likely to disappear than re-uploads
+  const OFFICIAL_CHANNEL_RE = /vevo$|\btopic$|^(?:t series|sony music|zee music|saregama|yrf|tips|universal music|warner)/;
+  // Versions that differ from the original recording
+  const VARIANT_RES = [
+    /\b(?:live|concert|performance|performs)\b/,
+    /\bcovers?\b/,
+    /\b(?:karaoke|instrumental|backing track)\b/,
+    /\b(?:remix|mix|mashup|dj)\b/,
+    /\b(?:version|rendition)\b/,
+    /\b(?:lofi|lo fi)\b/,
+    /\b(?:slowed|reverb|sped up|nightcore|8d)\b/,
+    /\b(?:unplugged|acoustic)\b/,
+    /\breprise\b/,
+    /\b(?:tutorial|lesson|how to play|chords?)\b/,
+    /\b(?:reaction|teaser|trailer|promo|jukebox|status|shorts)\b/,
+  ];
+
+  function normalizeText(text) {
+    return text
+      .normalize('NFKD')
+      .replace(/[̀-ͯ'’‘`]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
+      .trim();
+  }
+
+  // Whole-word match, ignoring spacing for longer names ("Tum Hi Ho" / "Tumhi Ho", "A.R." / "AR")
+  function mentions(haystack, needle) {
+    if (!needle) return false;
+    if (` ${haystack} `.includes(` ${needle} `)) return true;
+    const compact = needle.replace(/ /g, '');
+    return compact.length >= 6 && haystack.replace(/ /g, '').includes(compact);
+  }
+
+  function scoreDuration(expected, actual) {
+    if (!expected || !actual) return 0;
+    const diff = Math.abs(expected - actual);
+    if (diff <= 3) return 4;
+    if (diff <= 8) return 3;
+    if (diff <= 20) return 1.5;
+    if (diff <= 60) return 0;
+    return diff <= 180 ? -2 : -5;
+  }
+
+  // Returns null when the video isn't for this song at all
+  function scoreVideo(lyrics, video) {
+    const artists = lyrics.artist
+      .split(/[,&;/]|\s(?:and|feat\.?|ft\.?|x)\s/i)
+      .map(normalizeText)
+      .filter(Boolean);
+    const fullTitle = normalizeText(lyrics.title);
+    // Drop extras such as (From "Film"), - Remastered, or a leading "Artist - "
+    const titleParts = lyrics.title.replace(/[([].*?[)\]]/g, ' ').split(/\s[-–|]\s/).map(normalizeText);
+    const coreTitle = titleParts.find((part) => part && !artists.includes(part));
+    const videoTitle = normalizeText(video.title);
+    const channel = normalizeText(video.channel);
+    if (!mentions(videoTitle, coreTitle || fullTitle)) return null;
+
+    let score = scoreDuration(lyrics.duration, video.duration);
+
+    const creditsArtist = artists.some((artist) => mentions(`${videoTitle} ${channel}`, artist));
+    const officialChannel = OFFICIAL_CHANNEL_RE.test(channel) || artists.includes(channel);
+    if (creditsArtist) {
+      score += 2;
+    } else if (artists.length > 0 && !officialChannel) {
+      score -= 1.5; // A similar length alone could be someone else's cover
+    }
+    if (officialChannel) score += 1.5;
+    if (SONG_UPLOAD_RE.test(videoTitle)) score += 1;
+    if (VARIANT_RES.some((re) => re.test(fullTitle) !== re.test(videoTitle))) score -= 5;
+    return score;
+  }
+
+  function findBestVideo(lyrics, videos) {
+    let best = null;
+    let bestScore = MIN_MATCH_SCORE;
+    for (const video of videos) {
+      const score = scoreVideo(lyrics, video);
+      // On a tie, keep the one YouTube ranked higher
+      if (score !== null && (best ? score > bestScore : score >= bestScore)) {
+        best = video;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  function renderFinderVideos(best = null) {
+    const query = dom.finderVideos.dataset.query;
+    const ordered = best
+      ? [best, ...state.finderVideos.filter((video) => video !== best)]
+      : state.finderVideos;
+    dom.finderVideos.replaceChildren(...ordered.map((video) => createFinderItem({
+      title: video.title,
+      meta: [video.channel, formatDuration(video.duration)].filter(Boolean).join(' · '),
+      thumbnail: video.thumbnail,
+      badge: video === best ? 'Best match' : '',
+      selected: dom.inputYoutube.value.trim() === videoUrl(video),
+      onPick: () => pickVideo(video, query),
+    })));
+    dom.finderVideos.scrollTop = 0;
+  }
+
+  // Runs once both the picked lyrics and the video results are available, in either order
+  function suggestVideo() {
+    if (!state.pickedLyrics || state.finderVideos.length === 0) return;
+
+    const best = findBestVideo(state.pickedLyrics, state.finderVideos);
+    const current = dom.inputYoutube.value.trim();
+    const canFill = !current || current === state.suggestedVideoUrl;
+    if (canFill) {
+      state.suggestedVideoUrl = best ? videoUrl(best) : '';
+      dom.inputYoutube.value = state.suggestedVideoUrl;
+    }
+
+    if (!best) {
+      dom.finderMatchStatus.textContent = canFill ? '· No close match, pick one' : '';
+    } else if (canFill || current === videoUrl(best)) {
+      dom.finderMatchStatus.textContent = '· Best match selected';
+    } else {
+      dom.finderMatchStatus.textContent = '· Your link was kept';
+    }
+    renderFinderVideos(best);
+  }
+
+  async function runFinder() {
+    const query = dom.finderQuery.value.trim();
+    if (!query) {
+      dom.finderQuery.focus();
+      return;
+    }
+
+    state.finderRequest += 1;
+    const requestId = state.finderRequest;
+    const params = new URLSearchParams({ q: query });
+    const youtubeLink = {
+      href: `https://www.youtube.com/results?${new URLSearchParams({ search_query: query })}`,
+      text: 'Search on YouTube ↗',
+    };
+
+    clearFinderPicks();
+    dom.finderVideos.dataset.query = query;
+    dom.finderResults.hidden = false;
+    showFinderMessage(dom.finderLyrics, 'Searching…');
+    showFinderMessage(dom.finderVideos, 'Searching…');
+
+    // Each list loads on its own, so one service failing doesn't block the other
+    const load = async (kind, container, render, link) => {
+      try {
+        const data = await apiRequest(`/api/search/${kind}/?${params}`, 'GET');
+        if (requestId === state.finderRequest) render(data);
+      } catch (err) {
+        if (requestId === state.finderRequest) {
+          showFinderMessage(container, err.message || 'Search failed.', link);
+        }
+      }
+    };
+
+    await Promise.all([
+      load('lyrics', dom.finderLyrics, ({ results }) => {
+        if (results.length === 0) {
+          showFinderMessage(dom.finderLyrics, 'No lyrics found. Try adding the artist or another spelling.');
+          return;
+        }
+        state.finderLyrics = results;
+        renderFinderLyrics();
+      }),
+      load('videos', dom.finderVideos, ({ configured, results }) => {
+        if (!configured) {
+          showFinderMessage(
+            dom.finderVideos,
+            'Video results need a YouTube API key (see the README). You can also find a video yourself and paste its link below.',
+            youtubeLink,
+          );
+          return;
+        }
+        if (results.length === 0) {
+          showFinderMessage(dom.finderVideos, 'No videos found.', youtubeLink);
+          return;
+        }
+        state.finderVideos = results;
+        renderFinderVideos();
+        suggestVideo();
+      }, youtubeLink),
+    ]);
+  }
+
+  // --- Chord Sheet Paste ---
+  const SECTION_HEADER_RE = /^(?:intro|verse|pre[- ]?chorus|chorus|bridge|outro|interlude|instrumental|solo|refrain|hook|coda|mukhda|antara)(?:\s+\d+)?\s*:?$/i;
+
+  function expandTabs(line) {
+    let out = '';
+    for (const char of line) {
+      out += char === '\t' ? ' '.repeat(8 - (out.length % 8)) : char;
+    }
+    return out;
+  }
+
+  function tidyChordSheet(text) {
+    let lines = text
+      .replace(/\r\n?/g, '\n')
+      .replace(/[​﻿]/g, '')
+      .replace(/[  -  ]/g, ' ')
+      .replace(/\[\/?(?:tab|ch)\]/gi, '')
+      .split('\n')
+      .map((line) => expandTabs(line).trimEnd());
+
+    // Some sites copy with a blank line after every line, separating chords from lyrics
+    const textLines = lines.filter(Boolean).length;
+    const doubleSpaced = textLines >= 6 && lines.every((line, i) => !line || !lines[i + 1]);
+    if (doubleSpaced) {
+      lines = lines.filter((line, i) => line || i === 0 || !lines[i - 1]);
+    }
+
+    return lines
+      .map((line) => {
+        const trimmed = line.trim();
+        return SECTION_HEADER_RE.test(trimmed) ? `[${trimmed.replace(/\s*:$/, '')}]` : line;
+      })
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/^\n+/, '')
+      .trimEnd();
+  }
+
+  function looksLikeChordSheet(text) {
+    const lines = text.split('\n');
+    if (lines.length < 3) return false;
+    const inlineChords = (text.match(/\[([^\]\n]+)\]/g) || [])
+      .filter((token) => parseChordToken(token.slice(1, -1)));
+    return lines.filter(isChordLine).length >= 2 || inlineChords.length >= 2;
+  }
+
+  function handleContentPaste(e) {
+    const pasted = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+    const tidied = tidyChordSheet(pasted);
+    if (!looksLikeChordSheet(tidied)) return; // Leave ordinary pastes to the browser
+
+    e.preventDefault();
+    const replacesLyrics = Boolean(state.autofilledLyrics) && dom.inputContent.value === state.autofilledLyrics;
+    if (replacesLyrics) dom.inputContent.select();
+    // execCommand keeps the paste undoable, unlike setting the value directly
+    if (!document.execCommand('insertText', false, tidied)) {
+      dom.inputContent.setRangeText(tidied, dom.inputContent.selectionStart, dom.inputContent.selectionEnd, 'end');
+    }
+    dom.contentHint.textContent = replacesLyrics
+      ? 'Chord sheet pasted in place of the lyrics, and tidied. Undo to go back.'
+      : 'Chord sheet pasted and tidied.';
+  }
+
+  function openChordSearch() {
+    const title = dom.inputTitle.value.trim() || dom.finderQuery.value.trim();
+    if (!title) {
+      dom.contentHint.textContent = 'Enter a song title first.';
+      dom.inputTitle.focus();
+      return;
+    }
+    const query = [title, dom.inputArtist.value.trim(), 'chords'].filter(Boolean).join(' ');
+    window.open(`https://www.google.com/search?${new URLSearchParams({ q: query })}`, '_blank', 'noopener,noreferrer');
+  }
+
   // --- Modals ---
   function openSongModal(songToEdit = null) {
     stopAutoscroll();
@@ -756,15 +1360,21 @@
 
     dom.inputTitle.value = songToEdit ? songToEdit.title : '';
     dom.inputArtist.value = songToEdit ? (songToEdit.artist || '') : '';
+    dom.inputYoutube.value = songToEdit && songToEdit.youtube_id
+      ? `https://www.youtube.com/watch?v=${songToEdit.youtube_id}`
+      : '';
     dom.inputContent.value = songToEdit ? songToEdit.content : '';
 
+    resetFinder(songToEdit);
+
     dom.songModal.hidden = false;
-    dom.inputTitle.focus();
+    (songToEdit ? dom.inputTitle : dom.finderQuery).focus();
   }
 
   function closeSongModal() {
     dom.songModal.hidden = true;
     state.editingSongId = null;
+    state.finderRequest += 1; // Ignore any search still in flight
   }
 
   function openDeleteModal(song) {
@@ -782,7 +1392,24 @@
   }
 
   // --- Event Handlers ---
+  // Back/forward between songs
+  window.addEventListener('popstate', () => {
+    const songId = songIdFromUrl(state.songs);
+    if (songId !== state.activeSongId) {
+      stopAutoscroll();
+      state.activeSongId = songId;
+      dom.sheetViewport.scrollTop = 0;
+    }
+    readListFromUrl();
+    renderAll();
+  });
+
   dom.btnMobileMenu.addEventListener('click', openMobileSidebar);
+  dom.btnSidebarCollapse.addEventListener('click', () => setSidebarCollapsed(!isSidebarCollapsed()));
+  dom.btnSidebarSearch.addEventListener('click', () => {
+    setSidebarCollapsed(false);
+    dom.songSearch.focus();
+  });
   dom.sidebarBackdrop.addEventListener('click', closeMobileSidebar);
 
   dom.btnThemeToggle.addEventListener('click', () => {
@@ -792,8 +1419,17 @@
 
   dom.songSearch.addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
+    if (state.searchQuery.trim()) {
+      state.page = 1;
+    } else {
+      showActiveSongPage();
+    }
     renderSidebar();
+    syncUrl();
   });
+
+  dom.btnPagePrev.addEventListener('click', () => goToPage(state.page - 1));
+  dom.btnPageNext.addEventListener('click', () => goToPage(state.page + 1));
 
   dom.btnAddSong.addEventListener('click', () => {
     closeMobileSidebar();
@@ -824,10 +1460,22 @@
     if (e.target === dom.deleteModal) closeDeleteModal();
   });
 
+  dom.btnFinderSearch.addEventListener('click', runFinder);
+  dom.finderQuery.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault(); // Search instead of submitting the song form
+      if (!e.isComposing) runFinder();
+    }
+  });
+  dom.btnEnglishLyrics.addEventListener('click', toggleEnglishLyrics);
+  dom.btnFindChords.addEventListener('click', openChordSearch);
+  dom.inputContent.addEventListener('paste', handleContentPaste);
+
   dom.songForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const title = dom.inputTitle.value.trim();
     const artist = dom.inputArtist.value.trim();
+    const youtubeUrl = dom.inputYoutube.value.trim();
     const content = dom.inputContent.value;
 
     if (!title) {
@@ -851,6 +1499,7 @@
         const { song } = await apiRequest(`/api/songs/${state.editingSongId}/`, 'PUT', {
           title,
           artist,
+          youtube_url: youtubeUrl,
           content,
         });
         state.songs = state.songs.map((s) => (s.id === song.id ? song : s));
@@ -860,10 +1509,12 @@
         const { song } = await apiRequest('/api/songs/', 'POST', {
           title,
           artist,
+          youtube_url: youtubeUrl,
           content,
         });
         state.songs.unshift(song);
         state.activeSongId = song.id;
+        showActiveSongPage();
         dom.sheetViewport.scrollTop = 0;
         showToast('Song saved');
       }
@@ -887,6 +1538,7 @@
       state.songs = state.songs.filter((s) => s.id !== idToDelete);
       if (state.activeSongId === idToDelete) {
         state.activeSongId = state.songs.length > 0 ? state.songs[0].id : null;
+        showActiveSongPage();
         dom.sheetViewport.scrollTop = 0;
       }
       closeDeleteModal();
@@ -897,6 +1549,15 @@
     } finally {
       dom.btnDeleteConfirm.disabled = false;
     }
+  });
+
+  dom.btnPlayerToggle.addEventListener('click', () => {
+    state.playerVisible = !state.playerVisible;
+    renderPlayer(getActiveSong());
+  });
+
+  dom.btnPlayerMinimize.addEventListener('click', () => {
+    setPlayerMinimized(!dom.videoPlayer.classList.contains('minimized'));
   });
 
   // Transpose & Simplify Controls
@@ -1543,5 +2204,7 @@
 
   // Initialize
   initTheme();
+  updateSidebarButton();
+  readListFromUrl();
   renderAll();
 })();

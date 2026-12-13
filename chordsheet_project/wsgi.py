@@ -8,12 +8,6 @@ https://docs.djangoproject.com/en/3.2/howto/deployment/wsgi/
 """
 
 import os
-import sys
-from pathlib import Path
-
-_pylibs = Path(__file__).resolve().parent.parent / '.pylibs'
-if _pylibs.is_dir() and str(_pylibs) not in sys.path:
-    sys.path.insert(0, str(_pylibs))
 
 from django.core.wsgi import get_wsgi_application
 

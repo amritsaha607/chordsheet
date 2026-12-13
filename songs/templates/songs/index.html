@@ -10,6 +10,16 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{% static 'songs/styles.css' %}">
+  <script>
+    // Runs before the page is drawn so a collapsed sidebar doesn't flash at full width
+    try {
+      if (localStorage.getItem('chordsheet-sidebar') === 'collapsed') {
+        document.documentElement.dataset.sidebar = 'collapsed';
+      }
+    } catch {
+      // Ignore storage access restrictions
+    }
+  </script>
 </head>
 <body>
   <div class="app-shell">
@@ -19,10 +29,19 @@
     <!-- Left Songbook Sidebar -->
     <aside id="sidebar" class="sidebar" aria-label="Saved Songs">
       <div class="sidebar-header">
-        <a href="/" class="brand-wordmark">ChordSheet</a>
-        <button id="btn-add-song" type="button" class="btn btn-primary btn-sm">
+        <a href="/" class="brand-wordmark" aria-label="ChordSheet home" title="ChordSheet home">
+          <svg class="brand-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3" fill="currentColor"></circle><circle cx="18" cy="16" r="3" fill="currentColor"></circle></svg>
+          <span class="brand-text">ChordSheet</span>
+        </a>
+        <button id="btn-add-song" type="button" class="btn btn-primary btn-sm" aria-label="Add Song" title="Add song">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
           <span>Add Song</span>
+        </button>
+        <button id="btn-sidebar-search" type="button" class="btn btn-ghost btn-icon sidebar-search-btn" aria-label="Filter songs" title="Filter songs">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        </button>
+        <button id="btn-sidebar-collapse" type="button" class="btn btn-ghost btn-icon sidebar-collapse" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="11 17 6 12 11 7"></polyline><polyline points="18 17 13 12 18 7"></polyline></svg>
         </button>
       </div>
 
@@ -39,6 +58,12 @@
       </div>
 
       <nav id="song-list" class="song-list" aria-label="Song list"></nav>
+
+      <nav id="song-pager" class="song-pager" aria-label="Song list pages" hidden>
+        <button id="btn-page-prev" type="button" class="btn btn-secondary btn-xs">Previous</button>
+        <span id="page-label" class="page-label" aria-live="polite"></span>
+        <button id="btn-page-next" type="button" class="btn btn-secondary btn-xs">Next</button>
+      </nav>
     </aside>
 
     <!-- Main Workspace -->
@@ -116,6 +141,14 @@
             </div>
             <button id="btn-scroll-top" type="button" class="btn btn-text btn-xs" title="Scroll back to top">Top</button>
           </div>
+
+          <!-- Video Player Control -->
+          <div id="player-controls" class="control-group" hidden>
+            <button id="btn-player-toggle" type="button" class="btn btn-toggle" aria-pressed="true" title="Show or hide the video player (hiding stops playback)">
+              <span class="toggle-indicator" aria-hidden="true"></span>
+              <span>Player</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -136,6 +169,17 @@
           <div id="sheet-body" class="sheet-body"></div>
         </article>
       </main>
+
+      <!-- YouTube player (iframe is inserted by app.js) -->
+      <aside id="video-player" class="video-player" aria-label="Song video" hidden>
+        <div class="video-player-bar">
+          <span id="video-player-title" class="video-player-title"></span>
+          <button id="btn-player-minimize" type="button" class="video-player-btn" aria-controls="video-frame" aria-expanded="true" aria-label="Minimize player" title="Minimize player">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+        </div>
+        <div id="video-frame" class="video-frame"></div>
+      </aside>
     </div>
   </div>
 
@@ -152,6 +196,37 @@
       <form id="song-form" class="modal-body" novalidate>
         <div id="form-error" class="form-error" role="alert" hidden></div>
 
+        <section class="song-finder" aria-label="Find a song">
+          <div class="form-field">
+            <div class="label-row">
+              <label for="finder-query">Find a Song</label>
+              <span class="field-hint">Pick lyrics and a video to fill in the form</span>
+            </div>
+            <div class="finder-search">
+              <input id="finder-query" type="search" maxlength="200" placeholder="Song name, plus artist if you know it" autocomplete="off">
+              <button id="btn-finder-search" type="button" class="btn btn-secondary">Search</button>
+            </div>
+          </div>
+          <div id="finder-results" class="finder-results" hidden>
+            <div class="finder-column">
+              <div class="finder-heading-row">
+                <h3 class="finder-heading">Lyrics</h3>
+                <button id="btn-english-lyrics" type="button" class="btn btn-toggle finder-toggle" aria-pressed="true" title="Turn off to see lyrics in their original script">
+                  <span class="toggle-indicator" aria-hidden="true"></span>
+                  <span>English letters</span>
+                </button>
+              </div>
+              <div id="finder-lyrics" class="finder-list" aria-live="polite"></div>
+            </div>
+            <div class="finder-column">
+              <div class="finder-heading-row">
+                <h3 class="finder-heading">YouTube <span id="finder-match-status" class="finder-match-status" role="status"></span></h3>
+              </div>
+              <div id="finder-videos" class="finder-list" aria-live="polite"></div>
+            </div>
+          </div>
+        </section>
+
         <div class="form-row">
           <div class="form-field">
             <label for="input-title">Song Title <span class="required-mark">*</span></label>
@@ -165,9 +240,18 @@
 
         <div class="form-field">
           <div class="label-row">
-            <label for="input-content">Lyrics &amp; Chords <span class="required-mark">*</span></label>
-            <span class="field-hint">Place chords on the line directly above lyrics</span>
+            <label for="input-youtube">YouTube Link</label>
+            <span class="field-hint">Optional. YouTube Music links work too</span>
           </div>
+          <input id="input-youtube" name="youtube_url" type="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off">
+        </div>
+
+        <div class="form-field">
+          <div class="label-row">
+            <label for="input-content">Lyrics &amp; Chords <span class="required-mark">*</span></label>
+            <button id="btn-find-chords" type="button" class="btn btn-secondary btn-xs" title="Search the web for this song's chords in a new tab">Find Chords ↗</button>
+          </div>
+          <span id="content-hint" class="field-hint" role="status"></span>
           <textarea id="input-content" name="content" rows="15" required spellcheck="false" placeholder="[Intro]&#10;&#10;C  G  C  C/G&#10;&#10;[Verse 1]&#10;&#10;C    Em  Am        F     C    G&#10;Wise men say, only fools rush in&#10;    F G     Am   F          C    G    C&#10;But I can't help falling in love with you"></textarea>
         </div>
 

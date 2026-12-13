@@ -2,11 +2,6 @@
 """Django's command-line utility for administrative tasks."""
 import os
 import sys
-from pathlib import Path
-
-_pylibs = Path(__file__).resolve().parent / '.pylibs'
-if _pylibs.is_dir() and str(_pylibs) not in sys.path:
-    sys.path.insert(0, str(_pylibs))
 
 
 def main():

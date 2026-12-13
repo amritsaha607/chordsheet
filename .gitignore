@@ -1,7 +1,4 @@
-node_modules/
-build/
-dist/
-coverage/
+.venv/
 .DS_Store
 *.log
 .env*
@@ -10,5 +7,3 @@ __pycache__/
 *.py[cod]
 # db.sqlite3
 staticfiles/
-.pylibs/
-.env*
