@@ -164,8 +164,13 @@ class LineTimesTests(TestCase):
         self.assertEqual(self.client.get(self.url, {'duration': 180}).status_code, 403)
         urlopen.assert_not_called()
 
-    def test_auto_speed_is_saved(self):
-        self.assertEqual(self.patch_song({'scroll_speed': 0}).json()['song']['scroll_speed'], 0)
+    def test_scroll_mode_is_saved_separately_from_speed(self):
+        self.patch_song({'scroll_speed': 7})
+        song = self.patch_song({'scroll_mode': 'video'}).json()['song']
+        self.assertEqual((song['scroll_mode'], song['scroll_speed']), ('video', 7))
+        # Unknown modes are ignored
+        song = self.patch_song({'scroll_mode': 'telepathy'}).json()['song']
+        self.assertEqual(song['scroll_mode'], 'video')
 
     def test_lines_split_differently(self):
         self.assertEqual(

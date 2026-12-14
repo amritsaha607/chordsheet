@@ -12,6 +12,7 @@ from .search import SearchError, search_lyrics, search_synced_lyrics, search_vid
 from .timing import best_line_times
 from .youtube import extract_video_id
 
+SCROLL_MODES = ('manual', 'video')
 INVALID_YOUTUBE_LINK = 'Please enter a valid link to a YouTube or YouTube Music video.'
 
 
@@ -89,7 +90,7 @@ def songs_collection(request):
         return JsonResponse({'error': 'Transpose must be an integer.'}, status=400)
 
     try:
-        scroll_speed = max(0, min(20, int(data.get('scroll_speed', 4))))
+        scroll_speed = max(1, min(20, int(data.get('scroll_speed', 4))))
     except (TypeError, ValueError):
         return JsonResponse({'error': 'Scroll speed must be an integer.'}, status=400)
 
@@ -97,6 +98,9 @@ def songs_collection(request):
     accidental_mode = str(data.get('accidental_mode', 'auto'))
     if accidental_mode not in ('auto', 'sharp', 'flat'):
         accidental_mode = 'auto'
+    scroll_mode = str(data.get('scroll_mode', 'manual'))
+    if scroll_mode not in SCROLL_MODES:
+        scroll_mode = 'manual'
 
     song = Song.objects.create(
         title=title[:200],
@@ -105,6 +109,7 @@ def songs_collection(request):
         youtube_id=youtube_id,
         default_transpose=default_transpose,
         simplify_default=simplify_default,
+        scroll_mode=scroll_mode,
         scroll_speed=scroll_speed,
         accidental_mode=accidental_mode,
     )
@@ -164,7 +169,7 @@ def song_detail(request, song_id):
 
     if 'scroll_speed' in data:
         try:
-            song.scroll_speed = max(0, min(20, int(data['scroll_speed'])))
+            song.scroll_speed = max(1, min(20, int(data['scroll_speed'])))
         except (TypeError, ValueError):
             return JsonResponse({'error': 'Scroll speed must be an integer.'}, status=400)
 
@@ -172,6 +177,11 @@ def song_detail(request, song_id):
         mode = str(data['accidental_mode'])
         if mode in ('auto', 'sharp', 'flat'):
             song.accidental_mode = mode
+
+    if 'scroll_mode' in data:
+        scroll_mode = str(data['scroll_mode'])
+        if scroll_mode in SCROLL_MODES:
+            song.scroll_mode = scroll_mode
 
     if _timing_source(song) != timing_source:
         song.line_times = None

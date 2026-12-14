@@ -357,6 +357,7 @@
     btnSpeedDown: document.getElementById('btn-speed-down'),
     btnSpeedUp: document.getElementById('btn-speed-up'),
     speedValue: document.getElementById('speed-value'),
+    scrollModeButtons: Array.from(document.querySelectorAll('[data-scroll-mode]')),
     btnScrollTop: document.getElementById('btn-scroll-top'),
 
     playerControls: document.getElementById('player-controls'),
@@ -451,6 +452,7 @@
     const payload = {
       default_transpose: song.default_transpose,
       simplify_default: song.simplify_default,
+      scroll_mode: song.scroll_mode,
       scroll_speed: song.scroll_speed,
       accidental_mode: song.accidental_mode,
     };
@@ -648,16 +650,30 @@
     const simplify = Boolean(song.simplify_default);
     dom.btnSimplify.setAttribute('aria-pressed', String(simplify));
 
-    renderSpeed(song);
+    renderScrollControls(song);
   }
 
-  function renderSpeed(song) {
-    const auto = followsVideo(song);
-    dom.speedValue.textContent = auto ? 'Auto' : String(manualSpeed(song));
-    dom.speedValue.title = song.youtube_id
-      ? 'Autoscroll speed. Below 1 is Auto, which follows the video'
-      : 'Autoscroll speed';
-    dom.btnSpeedDown.disabled = auto || (!song.youtube_id && manualSpeed(song) === 1);
+  function renderScrollControls(song) {
+    const mode = activeScrollMode(song);
+    for (const btn of dom.scrollModeButtons) {
+      const active = btn.dataset.scrollMode === mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      if (btn.dataset.scrollMode === 'video') {
+        btn.disabled = !song.youtube_id;
+        btn.title = song.youtube_id
+          ? 'Follow the YouTube video as it plays'
+          : 'Add a YouTube link to this song to use this';
+      }
+    }
+
+    // The speed only applies in manual mode
+    const manual = mode === 'manual';
+    const speed = song.scroll_speed || 4;
+    dom.speedValue.textContent = String(speed);
+    dom.speedValue.parentElement.classList.toggle('inactive', !manual);
+    dom.btnSpeedDown.disabled = !manual || speed <= 1;
+    dom.btnSpeedUp.disabled = !manual || speed >= 20;
   }
 
   function renderSheet(song) {
@@ -951,19 +967,19 @@
   }
 
   // --- Autoscroll Engine ---
-  const AUTO_SPEED = 0;
-  const READING_POSITION = 1 / 3; // How far down the screen Auto keeps the current line
+  const READING_POSITION = 1 / 3; // How far down the screen synced scrolling keeps the current line
   const MANUAL_SCROLL_HOLD_MS = 3000;
 
+  // The saved mode, or manual if the song no longer has what that mode needs
+  function activeScrollMode(song) {
+    return song.scroll_mode === 'video' && song.youtube_id ? 'video' : 'manual';
+  }
+
   function followsVideo(song) {
-    return Boolean(song && song.youtube_id) && song.scroll_speed === AUTO_SPEED;
+    return Boolean(song) && activeScrollMode(song) === 'video';
   }
 
-  function manualSpeed(song) {
-    return song.scroll_speed || 4;
-  }
-
-  // In Auto, scrolling is on exactly while the video plays
+  // In video mode, scrolling is on exactly while the video plays
   function syncAutoscrollToVideo() {
     if (!followsVideo(getActiveSong())) return;
     if (state.video.playing) {
@@ -1074,7 +1090,7 @@
       return;
     }
 
-    const speed = manualSpeed(song);
+    const speed = song.scroll_speed || 4;
     const pxPerSec = 8 + (speed - 1) * 9; // 8 px/s at speed 1 -> 179 px/s at speed 20
     state.autoscroll.accumulator += pxPerSec * dtSeconds;
 
@@ -1802,14 +1818,24 @@
   function adjustSpeed(delta) {
     const song = getActiveSong();
     if (!song) return;
-    const current = followsVideo(song) ? AUTO_SPEED : manualSpeed(song);
-    const slowest = song.youtube_id ? AUTO_SPEED : 1;
-    song.scroll_speed = Math.max(slowest, Math.min(20, current + delta));
+    song.scroll_speed = Math.max(1, Math.min(20, (song.scroll_speed || 4) + delta));
+    renderScrollControls(song);
+    schedulePreferenceSave(song);
+  }
+
+  function setScrollMode(mode) {
+    const song = getActiveSong();
+    if (!song || activeScrollMode(song) === mode) return;
+    song.scroll_mode = mode;
     state.autoscroll.accumulator = 0;
     state.autoscroll.expectedTop = dom.sheetViewport.scrollTop;
-    renderSpeed(song);
+    renderScrollControls(song);
     syncAutoscrollToVideo();
     schedulePreferenceSave(song);
+  }
+
+  for (const btn of dom.scrollModeButtons) {
+    btn.addEventListener('click', () => setScrollMode(btn.dataset.scrollMode));
   }
 
   dom.btnSpeedDown.addEventListener('click', () => adjustSpeed(-1));
