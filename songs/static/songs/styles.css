@@ -515,6 +515,7 @@ a:focus-visible {
 
 .control-group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -558,6 +559,17 @@ a:focus-visible {
 
 .stepper-btn:hover {
   background-color: var(--bg-subtle);
+}
+
+.stepper-btn:disabled,
+.seg-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.stepper.inactive .stepper-value {
+  color: var(--text-muted);
+  opacity: 0.6;
 }
 
 .stepper-value {
@@ -660,6 +672,13 @@ a:focus-visible {
 .sheet-line {
   white-space: pre;
   min-height: 1.2em;
+}
+
+/* The line being sung, in mic mode */
+.sheet-line.current {
+  background-color: var(--accent-soft);
+  border-radius: 4px;
+  box-shadow: 0 0 0 4px var(--accent-soft);
 }
 
 .sheet-line-blank {
@@ -1225,6 +1244,13 @@ a:focus-visible {
 @media (min-width: 961px) {
   [data-sidebar="collapsed"] .sidebar {
     width: 64px;
+    cursor: pointer;
+    transition: background-color var(--transition-fast);
+  }
+
+  /* Hints that a click expands it, except over the buttons and link, which do their own thing */
+  [data-sidebar="collapsed"] .sidebar:hover:not(:has(a:hover, button:hover)) {
+    background-color: var(--bg-hover);
   }
 
   [data-sidebar="collapsed"] .sidebar-header {

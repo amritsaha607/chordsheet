@@ -8,9 +8,12 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from .models import Song
-from .search import SearchError, search_lyrics, search_videos
+from .romanize import romanize
+from .search import SearchError, search_lyrics, search_synced_lyrics, search_videos
+from .timing import best_line_times, sheet_words, sung_language
 from .youtube import extract_video_id
 
+SCROLL_MODES = ('manual', 'video', 'mic')
 INVALID_YOUTUBE_LINK = 'Please enter a valid link to a YouTube or YouTube Music video.'
 
 
@@ -40,6 +43,11 @@ def _parse_youtube_url(value):
     """Return '' for a blank link, the video ID for a valid one, or None if invalid."""
     url = str(value or '').strip()
     return extract_video_id(url) if url else ''
+
+
+def _timing_source(song):
+    """The fields that line times are worked out from."""
+    return {name: getattr(song, name) for name in ('title', 'artist', 'content', 'youtube_id')}
 
 
 def index(request):
@@ -91,6 +99,9 @@ def songs_collection(request):
     accidental_mode = str(data.get('accidental_mode', 'auto'))
     if accidental_mode not in ('auto', 'sharp', 'flat'):
         accidental_mode = 'auto'
+    scroll_mode = str(data.get('scroll_mode', 'manual'))
+    if scroll_mode not in SCROLL_MODES:
+        scroll_mode = 'manual'
 
     song = Song.objects.create(
         title=title[:200],
@@ -99,6 +110,7 @@ def songs_collection(request):
         youtube_id=youtube_id,
         default_transpose=default_transpose,
         simplify_default=simplify_default,
+        scroll_mode=scroll_mode,
         scroll_speed=scroll_speed,
         accidental_mode=accidental_mode,
     )
@@ -123,6 +135,8 @@ def song_detail(request, song_id):
     data = _parse_json_body(request)
     if data is None:
         return JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
+
+    timing_source = _timing_source(song)
 
     if 'title' in data:
         title = str(data['title']).strip()
@@ -165,8 +179,56 @@ def song_detail(request, song_id):
         if mode in ('auto', 'sharp', 'flat'):
             song.accidental_mode = mode
 
+    if 'scroll_mode' in data:
+        scroll_mode = str(data['scroll_mode'])
+        if scroll_mode in SCROLL_MODES:
+            song.scroll_mode = scroll_mode
+
+    if _timing_source(song) != timing_source:
+        song.line_times = None
     song.save()
     return JsonResponse({'song': song.to_dict()})
+
+
+@require_http_methods(['GET'])
+def song_line_times(request, song_id):
+    if not _is_valid_ajax_origin(request):
+        return JsonResponse({'error': 'Invalid request origin or header.'}, status=403)
+    song = get_object_or_404(Song, pk=song_id)
+    if song.line_times is not None:
+        return JsonResponse({'line_times': song.line_times})
+
+    try:
+        duration = int(request.GET.get('duration', ''))
+    except ValueError:
+        return JsonResponse({'error': 'Duration must be an integer.'}, status=400)
+    try:
+        candidates = search_synced_lyrics(f'{song.title} {song.artist}'.strip())
+    except SearchError as exc:
+        return JsonResponse({'error': str(exc)}, status=502)
+
+    line_times = best_line_times(song.content, candidates, duration)
+    # update() leaves updated_at alone, and the filter skips a song edited during the lookup
+    Song.objects.filter(pk=song_id, **_timing_source(song)).update(line_times=line_times)
+    return JsonResponse({'line_times': line_times})
+
+
+@require_http_methods(['GET'])
+def song_words(request, song_id):
+    """The sung words and their lines, for following a singer through the mic."""
+    words = sheet_words(get_object_or_404(Song, pk=song_id).content)
+    return JsonResponse({'words': words, 'language': sung_language(words)})
+
+
+@csrf_exempt
+@require_http_methods(['POST'])
+def romanize_text(request):
+    if not _is_valid_ajax_origin(request):
+        return JsonResponse({'error': 'Invalid request origin or header.'}, status=403)
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
+    return JsonResponse({'text': romanize(str(data.get('text', ''))[:2000])})
 
 
 def _search_response(request, search):

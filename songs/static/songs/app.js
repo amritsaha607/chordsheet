@@ -266,6 +266,13 @@
     return segments;
   }
 
+  // Following a singer needs speech recognition that runs on this computer
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const micSupported = Boolean(
+    SpeechRecognition && SpeechRecognition.available && 'processLocally' in SpeechRecognition.prototype,
+  );
+  const { LyricFollower, splitWords } = window;
+
   // --- App State ---
   const initialDataEl = document.getElementById('initial-songs-data');
   let songs = [];
@@ -296,6 +303,21 @@
       rafId: null,
       lastTimestamp: 0,
       accumulator: 0,
+      expectedTop: 0,
+      holdUntil: 0,
+    },
+    video: {
+      player: null,
+      ready: false,
+      playing: false,
+      playWhenReady: false,
+      blocked: false,
+    },
+    mic: {
+      session: null, // The current attempt to listen; replaced or cleared to cancel it
+      song: null,
+      follower: null,
+      targetLine: null,
     },
     savePrefTimer: null,
     playerVisible: true,
@@ -348,6 +370,7 @@
     btnSpeedDown: document.getElementById('btn-speed-down'),
     btnSpeedUp: document.getElementById('btn-speed-up'),
     speedValue: document.getElementById('speed-value'),
+    scrollModeButtons: Array.from(document.querySelectorAll('[data-scroll-mode]')),
     btnScrollTop: document.getElementById('btn-scroll-top'),
 
     playerControls: document.getElementById('player-controls'),
@@ -442,6 +465,7 @@
     const payload = {
       default_transpose: song.default_transpose,
       simplify_default: song.simplify_default,
+      scroll_mode: song.scroll_mode,
       scroll_speed: song.scroll_speed,
       accidental_mode: song.accidental_mode,
     };
@@ -639,7 +663,35 @@
     const simplify = Boolean(song.simplify_default);
     dom.btnSimplify.setAttribute('aria-pressed', String(simplify));
 
-    dom.speedValue.textContent = String(song.scroll_speed || 4);
+    renderScrollControls(song);
+  }
+
+  function renderScrollControls(song) {
+    const mode = activeScrollMode(song);
+    for (const btn of dom.scrollModeButtons) {
+      const active = btn.dataset.scrollMode === mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      if (btn.dataset.scrollMode === 'video') {
+        btn.disabled = !song.youtube_id;
+        btn.title = song.youtube_id
+          ? 'Follow the YouTube video as it plays'
+          : 'Add a YouTube link to this song to use this';
+      } else if (btn.dataset.scrollMode === 'mic') {
+        btn.disabled = !micSupported;
+        btn.title = micSupported
+          ? 'Follow your singing through the microphone. The sound stays on this computer'
+          : 'This needs an up-to-date desktop version of Chrome';
+      }
+    }
+
+    // The speed only applies in manual mode
+    const manual = mode === 'manual';
+    const speed = song.scroll_speed || 4;
+    dom.speedValue.textContent = String(speed);
+    dom.speedValue.parentElement.classList.toggle('inactive', !manual);
+    dom.btnSpeedDown.disabled = !manual || speed <= 1;
+    dom.btnSpeedUp.disabled = !manual || speed >= 20;
   }
 
   function renderSheet(song) {
@@ -739,6 +791,7 @@
     }
 
     dom.sheetBody.replaceChildren(sheetFragment);
+    markSungLine();
 
     // Render unboxed chord summary with hoverable chord tokens
     if (uniqueChords.size > 0) {
@@ -783,6 +836,76 @@
     dom.btnPlayerMinimize.title = label;
   }
 
+  // Loads YouTube's player API once, when a song first needs it
+  let youtubeApi = null;
+  function loadYoutubeApi() {
+    youtubeApi = youtubeApi || new Promise((resolve, reject) => {
+      window.onYouTubeIframeAPIReady = () => resolve(window.YT);
+      const script = document.createElement('script');
+      script.src = 'https://www.youtube.com/iframe_api';
+      script.onerror = () => {
+        youtubeApi = null; // Try again with the next video
+        script.remove();
+        reject(new Error('Could not connect to the YouTube player'));
+      };
+      document.head.appendChild(script);
+    });
+    return youtubeApi;
+  }
+
+  // Reports playback from the iframe. The video still plays by itself if this fails.
+  async function connectPlayer(iframe) {
+    try {
+      const YT = await loadYoutubeApi();
+      if (!iframe.isConnected) return;
+      const player = new YT.Player(iframe, {
+        events: {
+          onReady: () => {
+            if (state.video.player !== player) return;
+            state.video.ready = true;
+            if (state.video.playWhenReady) player.playVideo();
+            state.video.playWhenReady = false;
+          },
+          onStateChange: ({ data }) => {
+            // Buffering is a short interruption, so it doesn't count as a pause
+            if (state.video.player !== player || data === YT.PlayerState.BUFFERING) return;
+            state.video.playing = data === YT.PlayerState.PLAYING;
+            syncAutoscrollToVideo();
+          },
+          onError: () => {
+            if (state.video.player === player) state.video.blocked = true;
+          },
+        },
+      });
+      state.video.player = player;
+    } catch (err) {
+      if (iframe.isConnected && followsVideo(getActiveSong())) showToast(err.message);
+    }
+  }
+
+  function toggleVideo() {
+    const { video } = state;
+    if (video.playing) {
+      video.player.pauseVideo();
+      // YouTube doesn't report a pause made while buffering
+      video.playing = false;
+      syncAutoscrollToVideo();
+    } else if (video.blocked) {
+      // YouTube refuses many music videos on pages opened by IP address
+      showToast(window.location.hostname === '127.0.0.1'
+        ? 'YouTube blocked this video. Try opening the app at localhost instead of 127.0.0.1'
+        : 'YouTube won’t play this video here. Try another link or a manual speed');
+    } else if (video.ready) {
+      video.player.playVideo();
+    } else {
+      if (!state.playerVisible) {
+        state.playerVisible = true;
+        renderPlayer(getActiveSong());
+      }
+      state.video.playWhenReady = true; // renderPlayer replaces state.video
+    }
+  }
+
   function renderPlayer(song) {
     const videoId = song ? song.youtube_id : '';
     dom.playerControls.hidden = !videoId;
@@ -793,9 +916,14 @@
     dom.videoPlayerTitle.textContent = song ? song.title : '';
 
     // Keep the existing iframe when the video is unchanged so playback isn't interrupted
-    if ((dom.videoPlayer.dataset.videoId || '') === nextId) return;
+    if ((dom.videoPlayer.dataset.videoId || '') === nextId) {
+      syncAutoscrollToVideo();
+      return;
+    }
     dom.videoPlayer.dataset.videoId = nextId;
     setPlayerMinimized(false);
+    state.video = { player: null, ready: false, playing: false, playWhenReady: false, blocked: false };
+    syncAutoscrollToVideo();
 
     if (!nextId) {
       dom.videoFrame.replaceChildren();
@@ -807,8 +935,10 @@
     iframe.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
     // YouTube rejects embeds without a referrer, which Django's default policy strips
     iframe.referrerPolicy = 'strict-origin-when-cross-origin';
-    iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(nextId)}?playsinline=1`;
+    const params = new URLSearchParams({ playsinline: 1, enablejsapi: 1, origin: window.location.origin });
+    iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(nextId)}?${params}`;
     dom.videoFrame.replaceChildren(iframe);
+    connectPlayer(iframe);
   }
 
   function syncUrl(method = 'replaceState') {
@@ -856,12 +986,259 @@
   }
 
   // --- Autoscroll Engine ---
+  const READING_POSITION = 1 / 3; // How far down the screen synced scrolling keeps the current line
+  const MANUAL_SCROLL_HOLD_MS = 3000;
+
+  // The saved mode, or manual if the song no longer has what that mode needs
+  function activeScrollMode(song) {
+    if (song.scroll_mode === 'video' && song.youtube_id) return 'video';
+    if (song.scroll_mode === 'mic' && micSupported) return 'mic';
+    return 'manual';
+  }
+
+  function followsVideo(song) {
+    return Boolean(song) && activeScrollMode(song) === 'video';
+  }
+
+  // In video mode, scrolling is on exactly while the video plays
+  function syncAutoscrollToVideo() {
+    if (!followsVideo(getActiveSong())) return;
+    if (state.video.playing) {
+      startAutoscroll();
+    } else {
+      stopAutoscroll();
+    }
+  }
+
+  function toggleAutoscroll() {
+    const song = getActiveSong();
+    if (followsVideo(song)) {
+      toggleVideo();
+    } else if (song && activeScrollMode(song) === 'mic') {
+      if (state.mic.session) {
+        stopAutoscroll();
+      } else {
+        startListening(song);
+      }
+    } else if (state.autoscroll.active) {
+      stopAutoscroll();
+    } else {
+      startAutoscroll();
+    }
+  }
+
+  // Sets song.lineTimes to [[line number, seconds]], or [] to scroll evenly. An edited song is a
+  // new object, so it gets looked up again.
+  async function loadLineTimes(song, duration) {
+    song.lineTimes = null;
+    try {
+      const url = `/api/songs/${song.id}/line-times/?duration=${Math.round(duration)}`;
+      song.lineTimes = (await apiRequest(url, 'GET')).line_times;
+    } catch {
+      song.lineTimes = [];
+    }
+    if (song.lineTimes.length === 0 && song === getActiveSong()) {
+      showToast('No synced lyrics found, so scrolling evenly');
+    }
+  }
+
+  // Where the song has got to, in pixels from the top of the scrollable content
+  function songPosition(lineTimes, time, duration) {
+    const toContent = dom.sheetViewport.scrollTop - dom.sheetViewport.getBoundingClientRect().top;
+    const next = lineTimes.findIndex(([, seconds]) => seconds > time);
+    const previous = next === -1 ? lineTimes.length - 1 : next - 1;
+    const lineTop = ([line]) => dom.sheetBody.children[line].getBoundingClientRect().top + toContent;
+
+    // With no line on one side, use the start or end of the sheet
+    const [fromTime, fromY] = previous >= 0
+      ? [lineTimes[previous][1], lineTop(lineTimes[previous])]
+      : [0, 0];
+    const [toTime, toY] = next >= 0
+      ? [lineTimes[next][1], lineTop(lineTimes[next])]
+      : [duration, dom.sheetBody.getBoundingClientRect().bottom + toContent];
+    const progress = toTime > fromTime ? Math.min((time - fromTime) / (toTime - fromTime), 1) : 1;
+    return fromY + (toY - fromY) * progress;
+  }
+
+  // If someone else moved the sheet, leave it alone for a while. Returns whether they just did.
+  function holdAfterManualScroll(timestamp) {
+    const { autoscroll } = state;
+    const moved = Math.abs(dom.sheetViewport.scrollTop - autoscroll.expectedTop) > 2;
+    if (moved) {
+      autoscroll.holdUntil = timestamp + MANUAL_SCROLL_HOLD_MS;
+      autoscroll.expectedTop = dom.sheetViewport.scrollTop;
+    }
+    return moved;
+  }
+
+  function followVideo(song, timestamp, dtSeconds) {
+    const { autoscroll, video } = state;
+    holdAfterManualScroll(timestamp);
+
+    const duration = video.player.getDuration();
+    if (!duration) return;
+    if (song.lineTimes === undefined) loadLineTimes(song, duration);
+    if (!song.lineTimes || timestamp < autoscroll.holdUntil) return;
+
+    easeTo(songPosition(song.lineTimes, video.player.getCurrentTime(), duration), dtSeconds);
+  }
+
+  function followSinger(timestamp, dtSeconds) {
+    const { autoscroll, mic } = state;
+    // After a manual scroll, stay there until the singer reaches another line
+    if (holdAfterManualScroll(timestamp)) mic.targetLine = null;
+    if (mic.targetLine === null || timestamp < autoscroll.holdUntil) return;
+    const line = dom.sheetBody.children[mic.targetLine];
+    if (!line) return;
+    const viewport = dom.sheetViewport;
+    const top = line.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    easeTo(top + viewport.scrollTop, dtSeconds);
+  }
+
+  // Moves the sheet smoothly towards having this position (in pixels) at the reading height
+  function easeTo(position, dtSeconds) {
+    const { autoscroll } = state;
+    const viewport = dom.sheetViewport;
+    const maxScroll = viewport.scrollHeight - viewport.clientHeight;
+    const target = Math.max(0, Math.min(maxScroll, position - viewport.clientHeight * READING_POSITION));
+
+    // The accumulator keeps the fraction of a pixel that scrollTop may round away
+    const exact = viewport.scrollTop + autoscroll.accumulator;
+    const moved = exact + (target - exact) * (1 - Math.exp(-4 * dtSeconds));
+    viewport.scrollTop = moved;
+    autoscroll.expectedTop = viewport.scrollTop;
+    autoscroll.accumulator = moved - autoscroll.expectedTop;
+  }
+
+  // --- Following a singer ---
+  const MAX_QUICK_FAILURES = 5;
+
+  function markSungLine() {
+    const { mic } = state;
+    const line = mic.session && mic.follower ? mic.follower.line : null;
+    for (const el of dom.sheetBody.querySelectorAll('.current')) el.classList.remove('current');
+    if (line !== null && dom.sheetBody.children[line]) dom.sheetBody.children[line].classList.add('current');
+  }
+
+  // Downloads the language the first time. Never uses a recognition server.
+  async function prepareRecognition(language) {
+    const options = { langs: [language], processLocally: true };
+    let status = await SpeechRecognition.available(options);
+    if (status === 'downloadable' || status === 'downloading') {
+      showToast('Downloading speech recognition for this language. This only happens once');
+      await SpeechRecognition.install(options);
+      status = await SpeechRecognition.available(options);
+    }
+    if (status !== 'available') throw new Error('Speech recognition for this language isn’t available');
+  }
+
+  async function startListening(song) {
+    const { mic } = state;
+    const session = { heard: [], language: '', recognition: null, failures: 0, queue: Promise.resolve() };
+    mic.session = session;
+    updateAutoscrollButton();
+    try {
+      const { words, language } = await apiRequest(`/api/songs/${song.id}/words/`, 'GET');
+      if (words.length === 0) throw new Error('This song has no lyrics to follow');
+      await prepareRecognition(language);
+      if (mic.session !== session) return; // Cancelled while preparing
+
+      session.language = language;
+      // Carry on from the same place after a pause, unless back at the top. An edited song is a new object.
+      if (mic.song !== song || !mic.follower || dom.sheetViewport.scrollTop < 5) {
+        mic.follower = new LyricFollower(words, language);
+        mic.song = song;
+      }
+      mic.targetLine = null;
+      listen(session);
+      startAutoscroll();
+      markSungLine();
+    } catch (err) {
+      if (mic.session !== session) return;
+      stopAutoscroll();
+      showToast(err.message || 'Could not start listening');
+    }
+  }
+
+  function stopListening() {
+    const { session } = state.mic;
+    if (!session) return;
+    state.mic.session = null;
+    if (session.recognition) session.recognition.abort();
+    markSungLine();
+  }
+
+  function listen(session) {
+    const { mic } = state;
+    const recognition = new SpeechRecognition();
+    const startedAt = performance.now();
+    let finished = 0;
+    let fatalError = '';
+    session.recognition = recognition;
+    recognition.lang = session.language;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.processLocally = true;
+
+    // Results are handled in order, as Hindi ones need a request to convert them
+    const queue = (text, isFinal) => {
+      session.queue = session.queue.then(() => hearText(session, text, isFinal)).catch(() => {});
+    };
+    recognition.onresult = ({ results }) => {
+      session.failures = 0;
+      while (finished < results.length && results[finished].isFinal) {
+        queue(results[finished][0].transcript, true);
+        finished += 1;
+      }
+      const interim = Array.from(results).slice(finished).map((result) => result[0].transcript).join(' ');
+      if (interim.trim()) queue(interim, false);
+    };
+    recognition.onerror = ({ error }) => {
+      if (error === 'not-allowed') fatalError = 'Allow the microphone for this page to follow your singing';
+      if (error === 'audio-capture') fatalError = 'No microphone was found';
+      if (error === 'language-not-supported') fatalError = 'Speech recognition for this language isn’t available';
+    };
+    // Chrome ends recognition after a silence, so start it again
+    recognition.onend = () => {
+      if (mic.session !== session) return;
+      session.failures = performance.now() - startedAt < 1000 ? session.failures + 1 : 0;
+      if (fatalError || session.failures > MAX_QUICK_FAILURES) {
+        stopAutoscroll();
+        showToast(fatalError || 'Speech recognition keeps stopping. Try again');
+        return;
+      }
+      setTimeout(() => {
+        if (mic.session === session) listen(session);
+      }, 50);
+    };
+    recognition.start();
+  }
+
+  async function hearText(session, text, isFinal) {
+    const { mic } = state;
+    let latin = text;
+    if (/[\u0900-\u097F]/.test(text)) {
+      latin = (await apiRequest('/api/romanize/', 'POST', { text })).text;
+    }
+    if (mic.session !== session) return;
+    const words = session.heard.concat(splitWords(latin));
+    if (isFinal) session.heard = words.slice(-40);
+
+    const before = mic.follower.line;
+    mic.follower.hear(words);
+    if (mic.follower.line !== before) {
+      mic.targetLine = mic.follower.line;
+      markSungLine();
+    }
+  }
+
   function updateAutoscrollButton() {
-    const active = state.autoscroll.active;
+    const active = state.autoscroll.active || Boolean(state.mic.session);
     dom.btnAutoscrollToggle.setAttribute('aria-pressed', String(active));
     dom.iconPlay.hidden = active;
     dom.iconPause.hidden = !active;
-    dom.autoscrollLabel.textContent = active ? 'Pause' : 'Autoscroll';
+    const preparing = state.mic.session && !state.autoscroll.active;
+    dom.autoscrollLabel.textContent = preparing ? 'Preparing…' : active ? 'Pause' : 'Autoscroll';
   }
 
   function stepAutoscroll(timestamp) {
@@ -879,6 +1256,17 @@
 
     const dtSeconds = Math.min((timestamp - state.autoscroll.lastTimestamp) / 1000, 0.1);
     state.autoscroll.lastTimestamp = timestamp;
+
+    const mode = activeScrollMode(song);
+    if (mode !== 'manual') {
+      if (mode === 'video') {
+        followVideo(song, timestamp, dtSeconds);
+      } else {
+        followSinger(timestamp, dtSeconds);
+      }
+      state.autoscroll.rafId = requestAnimationFrame(stepAutoscroll);
+      return;
+    }
 
     const speed = song.scroll_speed || 4;
     const pxPerSec = 8 + (speed - 1) * 9; // 8 px/s at speed 1 -> 179 px/s at speed 20
@@ -900,22 +1288,26 @@
   }
 
   function startAutoscroll() {
-    if (!getActiveSong()) return;
+    const song = getActiveSong();
+    if (!song) return;
     if (state.autoscroll.active) return;
 
     const maxScroll = dom.sheetViewport.scrollHeight - dom.sheetViewport.clientHeight;
-    if (dom.sheetViewport.scrollTop >= maxScroll - 1) {
+    if (activeScrollMode(song) === 'manual' && dom.sheetViewport.scrollTop >= maxScroll - 1) {
       dom.sheetViewport.scrollTop = 0;
     }
 
     state.autoscroll.active = true;
     state.autoscroll.lastTimestamp = 0;
     state.autoscroll.accumulator = 0;
+    state.autoscroll.expectedTop = dom.sheetViewport.scrollTop;
+    state.autoscroll.holdUntil = 0;
     updateAutoscrollButton();
     state.autoscroll.rafId = requestAnimationFrame(stepAutoscroll);
   }
 
   function stopAutoscroll() {
+    stopListening();
     state.autoscroll.active = false;
     if (state.autoscroll.rafId) {
       cancelAnimationFrame(state.autoscroll.rafId);
@@ -1375,6 +1767,7 @@
     dom.songModal.hidden = true;
     state.editingSongId = null;
     state.finderRequest += 1; // Ignore any search still in flight
+    syncAutoscrollToVideo();
   }
 
   function openDeleteModal(song) {
@@ -1389,6 +1782,7 @@
   function closeDeleteModal() {
     dom.deleteModal.hidden = true;
     state.deletingSongId = null;
+    syncAutoscrollToVideo();
   }
 
   // --- Event Handlers ---
@@ -1406,6 +1800,11 @@
 
   dom.btnMobileMenu.addEventListener('click', openMobileSidebar);
   dom.btnSidebarCollapse.addEventListener('click', () => setSidebarCollapsed(!isSidebarCollapsed()));
+  // Anywhere on the collapsed strip expands it, apart from its own buttons and the home link
+  dom.sidebar.addEventListener('click', (e) => {
+    const isDrawer = dom.sidebar.classList.contains('open');
+    if (isSidebarCollapsed() && !isDrawer && !e.target.closest('a, button')) setSidebarCollapsed(false);
+  });
   dom.btnSidebarSearch.addEventListener('click', () => {
     setSidebarCollapsed(false);
     dom.songSearch.focus();
@@ -1598,21 +1997,30 @@
   });
 
   // Autoscroll Controls
-  dom.btnAutoscrollToggle.addEventListener('click', () => {
-    if (state.autoscroll.active) {
-      stopAutoscroll();
-    } else {
-      startAutoscroll();
-    }
-  });
+  dom.btnAutoscrollToggle.addEventListener('click', toggleAutoscroll);
 
   function adjustSpeed(delta) {
     const song = getActiveSong();
     if (!song) return;
-    const nextSpeed = Math.max(1, Math.min(20, (song.scroll_speed || 4) + delta));
-    song.scroll_speed = nextSpeed;
-    dom.speedValue.textContent = String(nextSpeed);
+    song.scroll_speed = Math.max(1, Math.min(20, (song.scroll_speed || 4) + delta));
+    renderScrollControls(song);
     schedulePreferenceSave(song);
+  }
+
+  function setScrollMode(mode) {
+    const song = getActiveSong();
+    if (!song || activeScrollMode(song) === mode) return;
+    if (mode === 'mic' || activeScrollMode(song) === 'mic') stopAutoscroll();
+    song.scroll_mode = mode;
+    state.autoscroll.accumulator = 0;
+    state.autoscroll.expectedTop = dom.sheetViewport.scrollTop;
+    renderScrollControls(song);
+    syncAutoscrollToVideo();
+    schedulePreferenceSave(song);
+  }
+
+  for (const btn of dom.scrollModeButtons) {
+    btn.addEventListener('click', () => setScrollMode(btn.dataset.scrollMode));
   }
 
   dom.btnSpeedDown.addEventListener('click', () => adjustSpeed(-1));
@@ -2194,11 +2602,7 @@
 
     if (e.code === 'Space' && getActiveSong()) {
       e.preventDefault();
-      if (state.autoscroll.active) {
-        stopAutoscroll();
-      } else {
-        startAutoscroll();
-      }
+      toggleAutoscroll();
     }
   });
 

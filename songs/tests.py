@@ -7,6 +7,7 @@ from django.test import Client, SimpleTestCase, TestCase, override_settings
 from .models import Song
 from .romanize import romanize, romanize_name, uses_latin_script
 from .search import _parse_duration
+from .timing import best_line_times, match_lines, sheet_words, sung_language
 from .youtube import extract_video_id
 
 
@@ -104,6 +105,114 @@ class SongApiTests(TestCase):
         )
         self.assertEqual(resp.status_code, 400)
         self.assertFalse(Song.objects.filter(title='Bad link').exists())
+
+
+class LineTimesTests(TestCase):
+    ajax_headers = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'}
+    synced = '[00:10.00] Wise men say\n[00:14.00] Only fools rush in\n[00:18.00] '
+
+    def setUp(self):
+        self.song = Song.objects.create(
+            title='Fools', artist='Elvis', youtube_id='dQw4w9WgXcQ',
+            content='[Verse]\nC    Em   Am\nWise men say\nOnly fools rush in',
+        )
+        self.url = f'/api/songs/{self.song.pk}/line-times/'
+
+    def get(self, duration=180):
+        return self.client.get(self.url, {'duration': duration}, **self.ajax_headers)
+
+    def patch_song(self, payload):
+        return self.client.patch(
+            f'/api/songs/{self.song.pk}/', data=json.dumps(payload),
+            content_type='application/json', **self.ajax_headers,
+        )
+
+    def respond(self, urlopen, synced):
+        urlopen.side_effect = lambda *args, **kwargs: io.BytesIO(
+            json.dumps([{'syncedLyrics': synced, 'duration': 181.5}, {'syncedLyrics': None}]).encode())
+
+    @patch('songs.search.urlopen')
+    def test_looked_up_once_until_the_song_changes(self, urlopen):
+        self.respond(urlopen, self.synced)
+        for _ in range(2):
+            self.assertEqual(self.get().json(), {'line_times': [[2, 10.0], [3, 14.0]]})
+        self.assertEqual(urlopen.call_count, 1)
+        # Looking up times isn't an edit, so the song keeps its place in the list
+        updated_at = self.song.updated_at
+        self.song.refresh_from_db()
+        self.assertEqual(self.song.updated_at, updated_at)
+
+        self.patch_song({'default_transpose': 2})
+        self.get()
+        self.assertEqual(urlopen.call_count, 1)
+        self.patch_song({'content': 'Only fools rush in'})
+        self.assertEqual(self.get().json(), {'line_times': [[0, 14.0]]})
+        self.assertEqual(urlopen.call_count, 2)
+
+    @patch('songs.search.urlopen')
+    def test_no_match_is_remembered_but_failure_is_not(self, urlopen):
+        urlopen.side_effect = URLError('down')
+        self.assertEqual(self.get().status_code, 502)
+        self.respond(urlopen, '[00:01.00] Something else entirely')
+        self.assertEqual(self.get().json(), {'line_times': []})
+        self.get()
+        self.assertEqual(urlopen.call_count, 2)
+
+    @patch('songs.search.urlopen')
+    def test_rejects_bad_requests(self, urlopen):
+        self.assertEqual(self.get('soon').status_code, 400)
+        self.assertEqual(self.client.get(self.url, {'duration': 180}).status_code, 403)
+        urlopen.assert_not_called()
+
+    def test_scroll_mode_is_saved_separately_from_speed(self):
+        self.patch_song({'scroll_speed': 7})
+        song = self.patch_song({'scroll_mode': 'video'}).json()['song']
+        self.assertEqual((song['scroll_mode'], song['scroll_speed']), ('video', 7))
+        # Unknown modes are ignored
+        song = self.patch_song({'scroll_mode': 'telepathy'}).json()['song']
+        self.assertEqual(song['scroll_mode'], 'video')
+
+    def test_words_for_following_a_singer(self):
+        data = self.client.get(f'/api/songs/{self.song.pk}/words/').json()
+        self.assertEqual(data['words'][:4], [['wise', 2], ['men', 2], ['say', 2], ['only', 3]])
+        self.assertEqual(data['language'], 'en-US')
+
+    def test_sung_language(self):
+        for content, language in (
+            ('Meri har manmaani bas tum tak', 'hi-IN'),
+            ('मेरी हर मनमानी बस तुम तक', 'hi-IN'),
+            ('Like a river flows surely to the sea', 'en-US'),
+            ('', 'en-US'),
+        ):
+            with self.subTest(content=content):
+                self.assertEqual(sung_language(sheet_words(content)), language)
+
+    def test_romanize_heard_words(self):
+        def send(**headers):
+            return self.client.post(
+                '/api/romanize/', data=json.dumps({'text': 'मेरी हर'}), content_type='application/json', **headers)
+
+        self.assertEqual(send(**self.ajax_headers).json(), {'text': 'Meri har'})
+        self.assertEqual(send().status_code, 403)
+
+    def test_lines_split_differently(self):
+        self.assertEqual(
+            match_lines('Wise men\nsay only\nfools rush in', self.synced)[0],
+            [[0, 10.0], [1, 12.67], [2, 15.0]])
+
+    def test_repeated_lines_stay_in_order(self):
+        synced = '[00:01.00] La la\n[00:05.00] First verse\n[00:09.00][00:20.00] La la\n[00:15.00] Second verse'
+        lines, coverage = match_lines('La la\nFirst verse\nLa la\nSecond verse\nLa la', synced)
+        self.assertEqual(lines, [[0, 1.0], [1, 5.0], [2, 9.0], [3, 15.0], [4, 20.0]])
+        self.assertEqual(coverage, 1)
+
+    def test_hindi_lyrics_match_an_english_letters_sheet(self):
+        self.assertEqual(match_lines('Meri har manmaani', '[00:12.50] मेरी हर मनमानी')[0], [[0, 12.5]])
+
+    def test_prefers_the_recording_closest_to_the_video(self):
+        early, late = '[00:05.00] Wise men say', '[00:09.00] Wise men say'
+        self.assertEqual(best_line_times('Wise men say', [(early, 170), (late, 181)], 180), [[0, 9.0]])
+        self.assertEqual(best_line_times('Wise men say', [(early, 300)], 180), [])
 
 
 class ExtractVideoIdTests(SimpleTestCase):
