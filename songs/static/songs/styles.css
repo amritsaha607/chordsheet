@@ -1237,6 +1237,13 @@ a:focus-visible {
 @media (min-width: 961px) {
   [data-sidebar="collapsed"] .sidebar {
     width: 64px;
+    cursor: pointer;
+    transition: background-color var(--transition-fast);
+  }
+
+  /* Hints that a click expands it, except over the buttons and link, which do their own thing */
+  [data-sidebar="collapsed"] .sidebar:hover:not(:has(a:hover, button:hover)) {
+    background-color: var(--bg-hover);
   }
 
   [data-sidebar="collapsed"] .sidebar-header {

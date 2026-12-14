@@ -1621,6 +1621,11 @@
 
   dom.btnMobileMenu.addEventListener('click', openMobileSidebar);
   dom.btnSidebarCollapse.addEventListener('click', () => setSidebarCollapsed(!isSidebarCollapsed()));
+  // Anywhere on the collapsed strip expands it, apart from its own buttons and the home link
+  dom.sidebar.addEventListener('click', (e) => {
+    const isDrawer = dom.sidebar.classList.contains('open');
+    if (isSidebarCollapsed() && !isDrawer && !e.target.closest('a, button')) setSidebarCollapsed(false);
+  });
   dom.btnSidebarSearch.addEventListener('click', () => {
     setSidebarCollapsed(false);
     dom.songSearch.focus();
