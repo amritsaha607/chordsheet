@@ -296,6 +296,15 @@
       rafId: null,
       lastTimestamp: 0,
       accumulator: 0,
+      expectedTop: 0,
+      holdUntil: 0,
+    },
+    video: {
+      player: null,
+      ready: false,
+      playing: false,
+      playWhenReady: false,
+      blocked: false,
     },
     savePrefTimer: null,
     playerVisible: true,
@@ -639,7 +648,16 @@
     const simplify = Boolean(song.simplify_default);
     dom.btnSimplify.setAttribute('aria-pressed', String(simplify));
 
-    dom.speedValue.textContent = String(song.scroll_speed || 4);
+    renderSpeed(song);
+  }
+
+  function renderSpeed(song) {
+    const auto = followsVideo(song);
+    dom.speedValue.textContent = auto ? 'Auto' : String(manualSpeed(song));
+    dom.speedValue.title = song.youtube_id
+      ? 'Autoscroll speed. Below 1 is Auto, which follows the video'
+      : 'Autoscroll speed';
+    dom.btnSpeedDown.disabled = auto || (!song.youtube_id && manualSpeed(song) === 1);
   }
 
   function renderSheet(song) {
@@ -783,6 +801,76 @@
     dom.btnPlayerMinimize.title = label;
   }
 
+  // Loads YouTube's player API once, when a song first needs it
+  let youtubeApi = null;
+  function loadYoutubeApi() {
+    youtubeApi = youtubeApi || new Promise((resolve, reject) => {
+      window.onYouTubeIframeAPIReady = () => resolve(window.YT);
+      const script = document.createElement('script');
+      script.src = 'https://www.youtube.com/iframe_api';
+      script.onerror = () => {
+        youtubeApi = null; // Try again with the next video
+        script.remove();
+        reject(new Error('Could not connect to the YouTube player'));
+      };
+      document.head.appendChild(script);
+    });
+    return youtubeApi;
+  }
+
+  // Reports playback from the iframe. The video still plays by itself if this fails.
+  async function connectPlayer(iframe) {
+    try {
+      const YT = await loadYoutubeApi();
+      if (!iframe.isConnected) return;
+      const player = new YT.Player(iframe, {
+        events: {
+          onReady: () => {
+            if (state.video.player !== player) return;
+            state.video.ready = true;
+            if (state.video.playWhenReady) player.playVideo();
+            state.video.playWhenReady = false;
+          },
+          onStateChange: ({ data }) => {
+            // Buffering is a short interruption, so it doesn't count as a pause
+            if (state.video.player !== player || data === YT.PlayerState.BUFFERING) return;
+            state.video.playing = data === YT.PlayerState.PLAYING;
+            syncAutoscrollToVideo();
+          },
+          onError: () => {
+            if (state.video.player === player) state.video.blocked = true;
+          },
+        },
+      });
+      state.video.player = player;
+    } catch (err) {
+      if (iframe.isConnected && followsVideo(getActiveSong())) showToast(err.message);
+    }
+  }
+
+  function toggleVideo() {
+    const { video } = state;
+    if (video.playing) {
+      video.player.pauseVideo();
+      // YouTube doesn't report a pause made while buffering
+      video.playing = false;
+      syncAutoscrollToVideo();
+    } else if (video.blocked) {
+      // YouTube refuses many music videos on pages opened by IP address
+      showToast(window.location.hostname === '127.0.0.1'
+        ? 'YouTube blocked this video. Try opening the app at localhost instead of 127.0.0.1'
+        : 'YouTube won’t play this video here. Try another link or a manual speed');
+    } else if (video.ready) {
+      video.player.playVideo();
+    } else {
+      if (!state.playerVisible) {
+        state.playerVisible = true;
+        renderPlayer(getActiveSong());
+      }
+      state.video.playWhenReady = true; // renderPlayer replaces state.video
+    }
+  }
+
   function renderPlayer(song) {
     const videoId = song ? song.youtube_id : '';
     dom.playerControls.hidden = !videoId;
@@ -793,9 +881,14 @@
     dom.videoPlayerTitle.textContent = song ? song.title : '';
 
     // Keep the existing iframe when the video is unchanged so playback isn't interrupted
-    if ((dom.videoPlayer.dataset.videoId || '') === nextId) return;
+    if ((dom.videoPlayer.dataset.videoId || '') === nextId) {
+      syncAutoscrollToVideo();
+      return;
+    }
     dom.videoPlayer.dataset.videoId = nextId;
     setPlayerMinimized(false);
+    state.video = { player: null, ready: false, playing: false, playWhenReady: false, blocked: false };
+    syncAutoscrollToVideo();
 
     if (!nextId) {
       dom.videoFrame.replaceChildren();
@@ -807,8 +900,10 @@
     iframe.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
     // YouTube rejects embeds without a referrer, which Django's default policy strips
     iframe.referrerPolicy = 'strict-origin-when-cross-origin';
-    iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(nextId)}?playsinline=1`;
+    const params = new URLSearchParams({ playsinline: 1, enablejsapi: 1, origin: window.location.origin });
+    iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(nextId)}?${params}`;
     dom.videoFrame.replaceChildren(iframe);
+    connectPlayer(iframe);
   }
 
   function syncUrl(method = 'replaceState') {
@@ -856,6 +951,99 @@
   }
 
   // --- Autoscroll Engine ---
+  const AUTO_SPEED = 0;
+  const READING_POSITION = 1 / 3; // How far down the screen Auto keeps the current line
+  const MANUAL_SCROLL_HOLD_MS = 3000;
+
+  function followsVideo(song) {
+    return Boolean(song && song.youtube_id) && song.scroll_speed === AUTO_SPEED;
+  }
+
+  function manualSpeed(song) {
+    return song.scroll_speed || 4;
+  }
+
+  // In Auto, scrolling is on exactly while the video plays
+  function syncAutoscrollToVideo() {
+    if (!followsVideo(getActiveSong())) return;
+    if (state.video.playing) {
+      startAutoscroll();
+    } else {
+      stopAutoscroll();
+    }
+  }
+
+  function toggleAutoscroll() {
+    if (followsVideo(getActiveSong())) {
+      toggleVideo();
+    } else if (state.autoscroll.active) {
+      stopAutoscroll();
+    } else {
+      startAutoscroll();
+    }
+  }
+
+  // Sets song.lineTimes to [[line number, seconds]], or [] to scroll evenly. An edited song is a
+  // new object, so it gets looked up again.
+  async function loadLineTimes(song, duration) {
+    song.lineTimes = null;
+    try {
+      const url = `/api/songs/${song.id}/line-times/?duration=${Math.round(duration)}`;
+      song.lineTimes = (await apiRequest(url, 'GET')).line_times;
+    } catch {
+      song.lineTimes = [];
+    }
+    if (song.lineTimes.length === 0 && song === getActiveSong()) {
+      showToast('No synced lyrics found, so scrolling evenly');
+    }
+  }
+
+  // Where the song has got to, in pixels from the top of the scrollable content
+  function songPosition(lineTimes, time, duration) {
+    const toContent = dom.sheetViewport.scrollTop - dom.sheetViewport.getBoundingClientRect().top;
+    const next = lineTimes.findIndex(([, seconds]) => seconds > time);
+    const previous = next === -1 ? lineTimes.length - 1 : next - 1;
+    const lineTop = ([line]) => dom.sheetBody.children[line].getBoundingClientRect().top + toContent;
+
+    // With no line on one side, use the start or end of the sheet
+    const [fromTime, fromY] = previous >= 0
+      ? [lineTimes[previous][1], lineTop(lineTimes[previous])]
+      : [0, 0];
+    const [toTime, toY] = next >= 0
+      ? [lineTimes[next][1], lineTop(lineTimes[next])]
+      : [duration, dom.sheetBody.getBoundingClientRect().bottom + toContent];
+    const progress = toTime > fromTime ? Math.min((time - fromTime) / (toTime - fromTime), 1) : 1;
+    return fromY + (toY - fromY) * progress;
+  }
+
+  function followVideo(song, timestamp, dtSeconds) {
+    const { autoscroll, video } = state;
+    const viewport = dom.sheetViewport;
+
+    // Someone else moved the sheet, so leave it alone for a while
+    if (Math.abs(viewport.scrollTop - autoscroll.expectedTop) > 2) {
+      autoscroll.holdUntil = timestamp + MANUAL_SCROLL_HOLD_MS;
+      autoscroll.expectedTop = viewport.scrollTop;
+    }
+
+    const duration = video.player.getDuration();
+    if (!duration) return;
+    if (song.lineTimes === undefined) loadLineTimes(song, duration);
+    if (!song.lineTimes || timestamp < autoscroll.holdUntil) return;
+
+    const maxScroll = viewport.scrollHeight - viewport.clientHeight;
+    const position = songPosition(song.lineTimes, video.player.getCurrentTime(), duration);
+    const target = Math.max(0, Math.min(maxScroll, position - viewport.clientHeight * READING_POSITION));
+
+    // Ease towards the target so seeking glides. The accumulator keeps the fraction of a pixel
+    // that scrollTop may round away.
+    const exact = viewport.scrollTop + autoscroll.accumulator;
+    const moved = exact + (target - exact) * (1 - Math.exp(-4 * dtSeconds));
+    viewport.scrollTop = moved;
+    autoscroll.expectedTop = viewport.scrollTop;
+    autoscroll.accumulator = moved - autoscroll.expectedTop;
+  }
+
   function updateAutoscrollButton() {
     const active = state.autoscroll.active;
     dom.btnAutoscrollToggle.setAttribute('aria-pressed', String(active));
@@ -880,7 +1068,13 @@
     const dtSeconds = Math.min((timestamp - state.autoscroll.lastTimestamp) / 1000, 0.1);
     state.autoscroll.lastTimestamp = timestamp;
 
-    const speed = song.scroll_speed || 4;
+    if (followsVideo(song)) {
+      followVideo(song, timestamp, dtSeconds);
+      state.autoscroll.rafId = requestAnimationFrame(stepAutoscroll);
+      return;
+    }
+
+    const speed = manualSpeed(song);
     const pxPerSec = 8 + (speed - 1) * 9; // 8 px/s at speed 1 -> 179 px/s at speed 20
     state.autoscroll.accumulator += pxPerSec * dtSeconds;
 
@@ -900,17 +1094,20 @@
   }
 
   function startAutoscroll() {
-    if (!getActiveSong()) return;
+    const song = getActiveSong();
+    if (!song) return;
     if (state.autoscroll.active) return;
 
     const maxScroll = dom.sheetViewport.scrollHeight - dom.sheetViewport.clientHeight;
-    if (dom.sheetViewport.scrollTop >= maxScroll - 1) {
+    if (!followsVideo(song) && dom.sheetViewport.scrollTop >= maxScroll - 1) {
       dom.sheetViewport.scrollTop = 0;
     }
 
     state.autoscroll.active = true;
     state.autoscroll.lastTimestamp = 0;
     state.autoscroll.accumulator = 0;
+    state.autoscroll.expectedTop = dom.sheetViewport.scrollTop;
+    state.autoscroll.holdUntil = 0;
     updateAutoscrollButton();
     state.autoscroll.rafId = requestAnimationFrame(stepAutoscroll);
   }
@@ -1375,6 +1572,7 @@
     dom.songModal.hidden = true;
     state.editingSongId = null;
     state.finderRequest += 1; // Ignore any search still in flight
+    syncAutoscrollToVideo();
   }
 
   function openDeleteModal(song) {
@@ -1389,6 +1587,7 @@
   function closeDeleteModal() {
     dom.deleteModal.hidden = true;
     state.deletingSongId = null;
+    syncAutoscrollToVideo();
   }
 
   // --- Event Handlers ---
@@ -1598,20 +1797,18 @@
   });
 
   // Autoscroll Controls
-  dom.btnAutoscrollToggle.addEventListener('click', () => {
-    if (state.autoscroll.active) {
-      stopAutoscroll();
-    } else {
-      startAutoscroll();
-    }
-  });
+  dom.btnAutoscrollToggle.addEventListener('click', toggleAutoscroll);
 
   function adjustSpeed(delta) {
     const song = getActiveSong();
     if (!song) return;
-    const nextSpeed = Math.max(1, Math.min(20, (song.scroll_speed || 4) + delta));
-    song.scroll_speed = nextSpeed;
-    dom.speedValue.textContent = String(nextSpeed);
+    const current = followsVideo(song) ? AUTO_SPEED : manualSpeed(song);
+    const slowest = song.youtube_id ? AUTO_SPEED : 1;
+    song.scroll_speed = Math.max(slowest, Math.min(20, current + delta));
+    state.autoscroll.accumulator = 0;
+    state.autoscroll.expectedTop = dom.sheetViewport.scrollTop;
+    renderSpeed(song);
+    syncAutoscrollToVideo();
     schedulePreferenceSave(song);
   }
 
@@ -2194,11 +2391,7 @@
 
     if (e.code === 'Space' && getActiveSong()) {
       e.preventDefault();
-      if (state.autoscroll.active) {
-        stopAutoscroll();
-      } else {
-        startAutoscroll();
-      }
+      toggleAutoscroll();
     }
   });
 

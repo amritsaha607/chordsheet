@@ -57,15 +57,25 @@ def _prefer_english_letters(songs):
     return sorted(preferred, key=lambda song: not uses_latin_script(song['lyrics']))
 
 
-def search_lyrics(query):
+def _search_lrclib(query):
     try:
-        results = _get_json(LRCLIB_URL, {'q': query}, {'User-Agent': 'ChordSheet/1.0'})
+        return _get_json(LRCLIB_URL, {'q': query}, {'User-Agent': 'ChordSheet/1.0'})
     except (OSError, HTTPException, ValueError) as exc:
         raise SearchError('Lyrics search is unavailable right now. Please try again.') from exc
 
+
+def search_synced_lyrics(query):
+    """Return [(time-stamped lyrics, recording length in seconds)]."""
+    return [
+        (item['syncedLyrics'], item.get('duration') or 0)
+        for item in _search_lrclib(query) if item.get('syncedLyrics')
+    ]
+
+
+def search_lyrics(query):
     songs = []
     seen = set()
-    for item in results:
+    for item in _search_lrclib(query):
         original = {
             'title': item.get('trackName') or '',
             'artist': item.get('artistName') or '',

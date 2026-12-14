@@ -12,7 +12,7 @@ A Django web app for storing and viewing song lyrics with chords. Songs are save
 - Simplify complex chords to basic major or minor
 - Preview guitar chord diagrams and hear how chords sound
 - Play a song's YouTube video alongside its chords
-- Autoscroll at an adjustable speed
+- Autoscroll at an adjustable speed, or set it to Auto (below 1) to follow the song's YouTube video
 - Switch between light and dark themes
 
 ## Run Locally
@@ -31,7 +31,7 @@ python manage.py runserver
 
 On Windows, activate with `.venv\Scripts\activate` instead.
 
-Open http://127.0.0.1:8000/. On a new database, `migrate` also adds starter songs.
+Open http://localhost:8000/ (YouTube blocks many music videos at `127.0.0.1`). On a new database, `migrate` also adds starter songs.
 
 **Optional**
 

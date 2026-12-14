@@ -8,7 +8,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from .models import Song
-from .search import SearchError, search_lyrics, search_videos
+from .search import SearchError, search_lyrics, search_synced_lyrics, search_videos
+from .timing import best_line_times
 from .youtube import extract_video_id
 
 INVALID_YOUTUBE_LINK = 'Please enter a valid link to a YouTube or YouTube Music video.'
@@ -40,6 +41,11 @@ def _parse_youtube_url(value):
     """Return '' for a blank link, the video ID for a valid one, or None if invalid."""
     url = str(value or '').strip()
     return extract_video_id(url) if url else ''
+
+
+def _timing_source(song):
+    """The fields that line times are worked out from."""
+    return {name: getattr(song, name) for name in ('title', 'artist', 'content', 'youtube_id')}
 
 
 def index(request):
@@ -83,7 +89,7 @@ def songs_collection(request):
         return JsonResponse({'error': 'Transpose must be an integer.'}, status=400)
 
     try:
-        scroll_speed = max(1, min(20, int(data.get('scroll_speed', 4))))
+        scroll_speed = max(0, min(20, int(data.get('scroll_speed', 4))))
     except (TypeError, ValueError):
         return JsonResponse({'error': 'Scroll speed must be an integer.'}, status=400)
 
@@ -124,6 +130,8 @@ def song_detail(request, song_id):
     if data is None:
         return JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
 
+    timing_source = _timing_source(song)
+
     if 'title' in data:
         title = str(data['title']).strip()
         if not title:
@@ -156,7 +164,7 @@ def song_detail(request, song_id):
 
     if 'scroll_speed' in data:
         try:
-            song.scroll_speed = max(1, min(20, int(data['scroll_speed'])))
+            song.scroll_speed = max(0, min(20, int(data['scroll_speed'])))
         except (TypeError, ValueError):
             return JsonResponse({'error': 'Scroll speed must be an integer.'}, status=400)
 
@@ -165,8 +173,33 @@ def song_detail(request, song_id):
         if mode in ('auto', 'sharp', 'flat'):
             song.accidental_mode = mode
 
+    if _timing_source(song) != timing_source:
+        song.line_times = None
     song.save()
     return JsonResponse({'song': song.to_dict()})
+
+
+@require_http_methods(['GET'])
+def song_line_times(request, song_id):
+    if not _is_valid_ajax_origin(request):
+        return JsonResponse({'error': 'Invalid request origin or header.'}, status=403)
+    song = get_object_or_404(Song, pk=song_id)
+    if song.line_times is not None:
+        return JsonResponse({'line_times': song.line_times})
+
+    try:
+        duration = int(request.GET.get('duration', ''))
+    except ValueError:
+        return JsonResponse({'error': 'Duration must be an integer.'}, status=400)
+    try:
+        candidates = search_synced_lyrics(f'{song.title} {song.artist}'.strip())
+    except SearchError as exc:
+        return JsonResponse({'error': str(exc)}, status=502)
+
+    line_times = best_line_times(song.content, candidates, duration)
+    # update() leaves updated_at alone, and the filter skips a song edited during the lookup
+    Song.objects.filter(pk=song_id, **_timing_source(song)).update(line_times=line_times)
+    return JsonResponse({'line_times': line_times})
 
 
 def _search_response(request, search):

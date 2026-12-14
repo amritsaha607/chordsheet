@@ -17,8 +17,10 @@ class Song(models.Model):
     )
     default_transpose = models.IntegerField(default=0)
     simplify_default = models.BooleanField(default=False)
-    scroll_speed = models.IntegerField(default=4)
+    scroll_speed = models.IntegerField(default=4)  # 0 is Auto: follow the video
     accidental_mode = models.CharField(max_length=10, default='auto')
+    # [[line number, seconds]] for the video; null until looked up, empty if nothing matched
+    line_times = models.JSONField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

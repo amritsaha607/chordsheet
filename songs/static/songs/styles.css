@@ -560,6 +560,11 @@ a:focus-visible {
   background-color: var(--bg-subtle);
 }
 
+.stepper-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .stepper-value {
   min-width: 40px;
   padding: 0 6px;
