@@ -266,6 +266,13 @@
     return segments;
   }
 
+  // Following a singer needs speech recognition that runs on this computer
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const micSupported = Boolean(
+    SpeechRecognition && SpeechRecognition.available && 'processLocally' in SpeechRecognition.prototype,
+  );
+  const { LyricFollower, splitWords } = window;
+
   // --- App State ---
   const initialDataEl = document.getElementById('initial-songs-data');
   let songs = [];
@@ -305,6 +312,12 @@
       playing: false,
       playWhenReady: false,
       blocked: false,
+    },
+    mic: {
+      session: null, // The current attempt to listen; replaced or cleared to cancel it
+      song: null,
+      follower: null,
+      targetLine: null,
     },
     savePrefTimer: null,
     playerVisible: true,
@@ -664,6 +677,11 @@
         btn.title = song.youtube_id
           ? 'Follow the YouTube video as it plays'
           : 'Add a YouTube link to this song to use this';
+      } else if (btn.dataset.scrollMode === 'mic') {
+        btn.disabled = !micSupported;
+        btn.title = micSupported
+          ? 'Follow your singing through the microphone. The sound stays on this computer'
+          : 'This needs an up-to-date desktop version of Chrome';
       }
     }
 
@@ -773,6 +791,7 @@
     }
 
     dom.sheetBody.replaceChildren(sheetFragment);
+    markSungLine();
 
     // Render unboxed chord summary with hoverable chord tokens
     if (uniqueChords.size > 0) {
@@ -972,7 +991,9 @@
 
   // The saved mode, or manual if the song no longer has what that mode needs
   function activeScrollMode(song) {
-    return song.scroll_mode === 'video' && song.youtube_id ? 'video' : 'manual';
+    if (song.scroll_mode === 'video' && song.youtube_id) return 'video';
+    if (song.scroll_mode === 'mic' && micSupported) return 'mic';
+    return 'manual';
   }
 
   function followsVideo(song) {
@@ -990,8 +1011,15 @@
   }
 
   function toggleAutoscroll() {
-    if (followsVideo(getActiveSong())) {
+    const song = getActiveSong();
+    if (followsVideo(song)) {
       toggleVideo();
+    } else if (song && activeScrollMode(song) === 'mic') {
+      if (state.mic.session) {
+        stopAutoscroll();
+      } else {
+        startListening(song);
+      }
     } else if (state.autoscroll.active) {
       stopAutoscroll();
     } else {
@@ -1032,27 +1060,49 @@
     return fromY + (toY - fromY) * progress;
   }
 
+  // If someone else moved the sheet, leave it alone for a while. Returns whether they just did.
+  function holdAfterManualScroll(timestamp) {
+    const { autoscroll } = state;
+    const moved = Math.abs(dom.sheetViewport.scrollTop - autoscroll.expectedTop) > 2;
+    if (moved) {
+      autoscroll.holdUntil = timestamp + MANUAL_SCROLL_HOLD_MS;
+      autoscroll.expectedTop = dom.sheetViewport.scrollTop;
+    }
+    return moved;
+  }
+
   function followVideo(song, timestamp, dtSeconds) {
     const { autoscroll, video } = state;
-    const viewport = dom.sheetViewport;
-
-    // Someone else moved the sheet, so leave it alone for a while
-    if (Math.abs(viewport.scrollTop - autoscroll.expectedTop) > 2) {
-      autoscroll.holdUntil = timestamp + MANUAL_SCROLL_HOLD_MS;
-      autoscroll.expectedTop = viewport.scrollTop;
-    }
+    holdAfterManualScroll(timestamp);
 
     const duration = video.player.getDuration();
     if (!duration) return;
     if (song.lineTimes === undefined) loadLineTimes(song, duration);
     if (!song.lineTimes || timestamp < autoscroll.holdUntil) return;
 
+    easeTo(songPosition(song.lineTimes, video.player.getCurrentTime(), duration), dtSeconds);
+  }
+
+  function followSinger(timestamp, dtSeconds) {
+    const { autoscroll, mic } = state;
+    // After a manual scroll, stay there until the singer reaches another line
+    if (holdAfterManualScroll(timestamp)) mic.targetLine = null;
+    if (mic.targetLine === null || timestamp < autoscroll.holdUntil) return;
+    const line = dom.sheetBody.children[mic.targetLine];
+    if (!line) return;
+    const viewport = dom.sheetViewport;
+    const top = line.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    easeTo(top + viewport.scrollTop, dtSeconds);
+  }
+
+  // Moves the sheet smoothly towards having this position (in pixels) at the reading height
+  function easeTo(position, dtSeconds) {
+    const { autoscroll } = state;
+    const viewport = dom.sheetViewport;
     const maxScroll = viewport.scrollHeight - viewport.clientHeight;
-    const position = songPosition(song.lineTimes, video.player.getCurrentTime(), duration);
     const target = Math.max(0, Math.min(maxScroll, position - viewport.clientHeight * READING_POSITION));
 
-    // Ease towards the target so seeking glides. The accumulator keeps the fraction of a pixel
-    // that scrollTop may round away.
+    // The accumulator keeps the fraction of a pixel that scrollTop may round away
     const exact = viewport.scrollTop + autoscroll.accumulator;
     const moved = exact + (target - exact) * (1 - Math.exp(-4 * dtSeconds));
     viewport.scrollTop = moved;
@@ -1060,12 +1110,135 @@
     autoscroll.accumulator = moved - autoscroll.expectedTop;
   }
 
+  // --- Following a singer ---
+  const MAX_QUICK_FAILURES = 5;
+
+  function markSungLine() {
+    const { mic } = state;
+    const line = mic.session && mic.follower ? mic.follower.line : null;
+    for (const el of dom.sheetBody.querySelectorAll('.current')) el.classList.remove('current');
+    if (line !== null && dom.sheetBody.children[line]) dom.sheetBody.children[line].classList.add('current');
+  }
+
+  // Downloads the language the first time. Never uses a recognition server.
+  async function prepareRecognition(language) {
+    const options = { langs: [language], processLocally: true };
+    let status = await SpeechRecognition.available(options);
+    if (status === 'downloadable' || status === 'downloading') {
+      showToast('Downloading speech recognition for this language. This only happens once');
+      await SpeechRecognition.install(options);
+      status = await SpeechRecognition.available(options);
+    }
+    if (status !== 'available') throw new Error('Speech recognition for this language isn’t available');
+  }
+
+  async function startListening(song) {
+    const { mic } = state;
+    const session = { heard: [], language: '', recognition: null, failures: 0, queue: Promise.resolve() };
+    mic.session = session;
+    updateAutoscrollButton();
+    try {
+      const { words, language } = await apiRequest(`/api/songs/${song.id}/words/`, 'GET');
+      if (words.length === 0) throw new Error('This song has no lyrics to follow');
+      await prepareRecognition(language);
+      if (mic.session !== session) return; // Cancelled while preparing
+
+      session.language = language;
+      // Carry on from the same place after a pause, unless back at the top. An edited song is a new object.
+      if (mic.song !== song || !mic.follower || dom.sheetViewport.scrollTop < 5) {
+        mic.follower = new LyricFollower(words, language);
+        mic.song = song;
+      }
+      mic.targetLine = null;
+      listen(session);
+      startAutoscroll();
+      markSungLine();
+    } catch (err) {
+      if (mic.session !== session) return;
+      stopAutoscroll();
+      showToast(err.message || 'Could not start listening');
+    }
+  }
+
+  function stopListening() {
+    const { session } = state.mic;
+    if (!session) return;
+    state.mic.session = null;
+    if (session.recognition) session.recognition.abort();
+    markSungLine();
+  }
+
+  function listen(session) {
+    const { mic } = state;
+    const recognition = new SpeechRecognition();
+    const startedAt = performance.now();
+    let finished = 0;
+    let fatalError = '';
+    session.recognition = recognition;
+    recognition.lang = session.language;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.processLocally = true;
+
+    // Results are handled in order, as Hindi ones need a request to convert them
+    const queue = (text, isFinal) => {
+      session.queue = session.queue.then(() => hearText(session, text, isFinal)).catch(() => {});
+    };
+    recognition.onresult = ({ results }) => {
+      session.failures = 0;
+      while (finished < results.length && results[finished].isFinal) {
+        queue(results[finished][0].transcript, true);
+        finished += 1;
+      }
+      const interim = Array.from(results).slice(finished).map((result) => result[0].transcript).join(' ');
+      if (interim.trim()) queue(interim, false);
+    };
+    recognition.onerror = ({ error }) => {
+      if (error === 'not-allowed') fatalError = 'Allow the microphone for this page to follow your singing';
+      if (error === 'audio-capture') fatalError = 'No microphone was found';
+      if (error === 'language-not-supported') fatalError = 'Speech recognition for this language isn’t available';
+    };
+    // Chrome ends recognition after a silence, so start it again
+    recognition.onend = () => {
+      if (mic.session !== session) return;
+      session.failures = performance.now() - startedAt < 1000 ? session.failures + 1 : 0;
+      if (fatalError || session.failures > MAX_QUICK_FAILURES) {
+        stopAutoscroll();
+        showToast(fatalError || 'Speech recognition keeps stopping. Try again');
+        return;
+      }
+      setTimeout(() => {
+        if (mic.session === session) listen(session);
+      }, 50);
+    };
+    recognition.start();
+  }
+
+  async function hearText(session, text, isFinal) {
+    const { mic } = state;
+    let latin = text;
+    if (/[\u0900-\u097F]/.test(text)) {
+      latin = (await apiRequest('/api/romanize/', 'POST', { text })).text;
+    }
+    if (mic.session !== session) return;
+    const words = session.heard.concat(splitWords(latin));
+    if (isFinal) session.heard = words.slice(-40);
+
+    const before = mic.follower.line;
+    mic.follower.hear(words);
+    if (mic.follower.line !== before) {
+      mic.targetLine = mic.follower.line;
+      markSungLine();
+    }
+  }
+
   function updateAutoscrollButton() {
-    const active = state.autoscroll.active;
+    const active = state.autoscroll.active || Boolean(state.mic.session);
     dom.btnAutoscrollToggle.setAttribute('aria-pressed', String(active));
     dom.iconPlay.hidden = active;
     dom.iconPause.hidden = !active;
-    dom.autoscrollLabel.textContent = active ? 'Pause' : 'Autoscroll';
+    const preparing = state.mic.session && !state.autoscroll.active;
+    dom.autoscrollLabel.textContent = preparing ? 'Preparing…' : active ? 'Pause' : 'Autoscroll';
   }
 
   function stepAutoscroll(timestamp) {
@@ -1084,8 +1257,13 @@
     const dtSeconds = Math.min((timestamp - state.autoscroll.lastTimestamp) / 1000, 0.1);
     state.autoscroll.lastTimestamp = timestamp;
 
-    if (followsVideo(song)) {
-      followVideo(song, timestamp, dtSeconds);
+    const mode = activeScrollMode(song);
+    if (mode !== 'manual') {
+      if (mode === 'video') {
+        followVideo(song, timestamp, dtSeconds);
+      } else {
+        followSinger(timestamp, dtSeconds);
+      }
       state.autoscroll.rafId = requestAnimationFrame(stepAutoscroll);
       return;
     }
@@ -1115,7 +1293,7 @@
     if (state.autoscroll.active) return;
 
     const maxScroll = dom.sheetViewport.scrollHeight - dom.sheetViewport.clientHeight;
-    if (!followsVideo(song) && dom.sheetViewport.scrollTop >= maxScroll - 1) {
+    if (activeScrollMode(song) === 'manual' && dom.sheetViewport.scrollTop >= maxScroll - 1) {
       dom.sheetViewport.scrollTop = 0;
     }
 
@@ -1129,6 +1307,7 @@
   }
 
   function stopAutoscroll() {
+    stopListening();
     state.autoscroll.active = false;
     if (state.autoscroll.rafId) {
       cancelAnimationFrame(state.autoscroll.rafId);
@@ -1831,6 +2010,7 @@
   function setScrollMode(mode) {
     const song = getActiveSong();
     if (!song || activeScrollMode(song) === mode) return;
+    if (mode === 'mic' || activeScrollMode(song) === 'mic') stopAutoscroll();
     song.scroll_mode = mode;
     state.autoscroll.accumulator = 0;
     state.autoscroll.expectedTop = dom.sheetViewport.scrollTop;

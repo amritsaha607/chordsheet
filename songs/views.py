@@ -8,11 +8,12 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from .models import Song
+from .romanize import romanize
 from .search import SearchError, search_lyrics, search_synced_lyrics, search_videos
-from .timing import best_line_times
+from .timing import best_line_times, sheet_words, sung_language
 from .youtube import extract_video_id
 
-SCROLL_MODES = ('manual', 'video')
+SCROLL_MODES = ('manual', 'video', 'mic')
 INVALID_YOUTUBE_LINK = 'Please enter a valid link to a YouTube or YouTube Music video.'
 
 
@@ -210,6 +211,24 @@ def song_line_times(request, song_id):
     # update() leaves updated_at alone, and the filter skips a song edited during the lookup
     Song.objects.filter(pk=song_id, **_timing_source(song)).update(line_times=line_times)
     return JsonResponse({'line_times': line_times})
+
+
+@require_http_methods(['GET'])
+def song_words(request, song_id):
+    """The sung words and their lines, for following a singer through the mic."""
+    words = sheet_words(get_object_or_404(Song, pk=song_id).content)
+    return JsonResponse({'words': words, 'language': sung_language(words)})
+
+
+@csrf_exempt
+@require_http_methods(['POST'])
+def romanize_text(request):
+    if not _is_valid_ajax_origin(request):
+        return JsonResponse({'error': 'Invalid request origin or header.'}, status=403)
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
+    return JsonResponse({'text': romanize(str(data.get('text', ''))[:2000])})
 
 
 def _search_response(request, search):

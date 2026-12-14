@@ -7,7 +7,7 @@ from django.test import Client, SimpleTestCase, TestCase, override_settings
 from .models import Song
 from .romanize import romanize, romanize_name, uses_latin_script
 from .search import _parse_duration
-from .timing import best_line_times, match_lines
+from .timing import best_line_times, match_lines, sheet_words, sung_language
 from .youtube import extract_video_id
 
 
@@ -171,6 +171,29 @@ class LineTimesTests(TestCase):
         # Unknown modes are ignored
         song = self.patch_song({'scroll_mode': 'telepathy'}).json()['song']
         self.assertEqual(song['scroll_mode'], 'video')
+
+    def test_words_for_following_a_singer(self):
+        data = self.client.get(f'/api/songs/{self.song.pk}/words/').json()
+        self.assertEqual(data['words'][:4], [['wise', 2], ['men', 2], ['say', 2], ['only', 3]])
+        self.assertEqual(data['language'], 'en-US')
+
+    def test_sung_language(self):
+        for content, language in (
+            ('Meri har manmaani bas tum tak', 'hi-IN'),
+            ('मेरी हर मनमानी बस तुम तक', 'hi-IN'),
+            ('Like a river flows surely to the sea', 'en-US'),
+            ('', 'en-US'),
+        ):
+            with self.subTest(content=content):
+                self.assertEqual(sung_language(sheet_words(content)), language)
+
+    def test_romanize_heard_words(self):
+        def send(**headers):
+            return self.client.post(
+                '/api/romanize/', data=json.dumps({'text': 'मेरी हर'}), content_type='application/json', **headers)
+
+        self.assertEqual(send(**self.ajax_headers).json(), {'text': 'Meri har'})
+        self.assertEqual(send().status_code, 403)
 
     def test_lines_split_differently(self):
         self.assertEqual(

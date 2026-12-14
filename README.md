@@ -13,6 +13,7 @@ A Django web app for storing and viewing song lyrics with chords. Songs are save
 - Preview guitar chord diagrams and hear how chords sound
 - Play a song's YouTube video alongside its chords
 - Autoscroll at an adjustable speed, or in sync with the song's YouTube video
+- Autoscroll that follows your own singing through the mic (experimental: English and Hindi, in desktop Chrome, which does the listening on your computer)
 - Switch between light and dark themes
 
 ## Run Locally

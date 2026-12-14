@@ -674,6 +674,13 @@ a:focus-visible {
   min-height: 1.2em;
 }
 
+/* The line being sung, in mic mode */
+.sheet-line.current {
+  background-color: var(--accent-soft);
+  border-radius: 4px;
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
 .sheet-line-blank {
   height: 1.1rem;
 }

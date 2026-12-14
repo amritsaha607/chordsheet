@@ -137,6 +137,7 @@
             <div class="segmented" role="group" aria-label="Autoscroll mode">
               <button type="button" class="seg-btn" data-scroll-mode="manual" title="Scroll at a fixed speed">Manual</button>
               <button type="button" class="seg-btn" data-scroll-mode="video">Synced (video)</button>
+              <button type="button" class="seg-btn" data-scroll-mode="mic">Synced (mic)</button>
             </div>
             <div class="stepper">
               <button id="btn-speed-down" type="button" class="stepper-btn" aria-label="Decrease autoscroll speed" title="Slower">−</button>
@@ -300,6 +301,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   {{ initial_songs|json_script:"initial-songs-data" }}
+  <script src="{% static 'songs/follower.js' %}"></script>
   <script src="{% static 'songs/app.js' %}"></script>
 </body>
 </html>
